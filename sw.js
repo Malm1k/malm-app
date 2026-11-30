@@ -1,7 +1,7 @@
 // Service worker MALM.
 // При каждом изменении файлов приложения увеличивай CACHE_VERSION,
 // чтобы на телефонах подтянулась новая версия.
-const CACHE_VERSION = 'malm-v0.2.0';
+const CACHE_VERSION = 'malm-v0.2.1';
 
 const ASSETS = [
   './',
@@ -14,9 +14,9 @@ const ASSETS = [
   './js/modules/index.js',
   './js/modules/home.js',
   './js/modules/settings.js',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/apple-touch-icon.png',
+  './icons/icon-192-v2.png',
+  './icons/icon-512-v2.png',
+  './icons/apple-touch-icon-v2.png',
 ];
 
 self.addEventListener('install', (event) => {
@@ -38,8 +38,9 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
 
+  // cache: 'no-cache' — всегда сверяемся с сервером, а не с HTTP-кэшем браузера.
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((res) => {
         const copy = res.clone();
         caches.open(CACHE_VERSION).then((c) => c.put(req, copy));
