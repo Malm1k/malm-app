@@ -6,7 +6,7 @@ import { esc, toast } from '../ui.js';
 
 const API = 'https://api.coingecko.com/api/v3';
 const TTL = 60_000;
-const PER_PAGE = 100;
+const PER_PAGE = 250;
 const cache = new Map();
 let refreshTimer = null;
 let chart = null;
@@ -15,10 +15,14 @@ const CURRENCIES = { usd: '$', uah: '₴', eur: '€' };
 const getCur = () => { try { return localStorage.getItem('malm.cur') || 'usd'; } catch { return 'usd'; } };
 const setCur = (c) => { try { localStorage.setItem('malm.cur', c); } catch { /* приватный режим */ } };
 
-async function api(path, ttl = TTL) {
+async function api(path, ttl = TTL, retry = true) {
   const hit = cache.get(path);
   if (hit && Date.now() - hit.t < ttl) return hit.data;
   const res = await fetch(API + path);
+  if (res.status === 429 && !hit && retry) {
+    await new Promise((r) => setTimeout(r, 5000));   // одна повторная попытка
+    return api(path, ttl, false);
+  }
   if (res.status === 429) {
     if (hit) return hit.data;
     throw new Error('CoinGecko просит подождать минуту (лимит запросов)');
@@ -27,6 +31,36 @@ async function api(path, ttl = TTL) {
   const data = await res.json();
   cache.set(path, { t: Date.now(), data });
   return data;
+}
+
+// Полный список монет CoinGecko (~21 тыс.: id, тикер, название). Кэш на сутки в localStorage.
+// Нужен, потому что /search отдаёт не больше 25 совпадений и плохо ищет по тикерам.
+let allCoins = null;
+async function coinList() {
+  if (allCoins) return allCoins;
+  try {
+    const c = JSON.parse(localStorage.getItem('malm.coinlist') || 'null');
+    if (c && Date.now() - c.t < 86400e3) return (allCoins = c.list);
+  } catch { /* нет кэша */ }
+  const data = await api('/coins/list', 86400e3);
+  allCoins = data.map((c) => [c.id, c.symbol.toLowerCase(), c.name]);
+  try { localStorage.setItem('malm.coinlist', JSON.stringify({ t: Date.now(), list: allCoins })); } catch { /* мало места */ }
+  return allCoins;
+}
+
+// Переименованные монеты: старый тикер → id в CoinGecko
+const ALIASES = { ton: 'the-open-network', toncoin: 'the-open-network' };
+
+// Оценка совпадения: чем больше, тем выше в выдаче (внутри группы — по капитализации)
+function matchScore([id, sym, name], q) {
+  const n = name.toLowerCase();
+  if (ALIASES[q] === id) return 3;
+  if (sym === q || n === q || id === q) return 3;
+  const prev = n.match(/\(prev\.?\s*([^)]+)\)/);           // «Gram (prev. Toncoin)»
+  if (prev && prev[1].trim().startsWith(q)) return 3;
+  if (sym.startsWith(q) || n.split(/[\s()\-.]+/).some((w) => w.startsWith(q))) return 2;
+  if (n.includes(q) || id.includes(q)) return 1;
+  return 0;
 }
 
 function money(v, cur = getCur()) {
@@ -83,7 +117,7 @@ async function renderList(el) {
   el.innerHTML = `
     <div class="card">
       <div class="crypto-head">
-        <input type="search" id="q" placeholder="Поиск монеты: bitcoin, sol, ton…" autocomplete="off">
+        <input type="search" id="q" placeholder="Поиск: тикер или название (btc, sol, ton…)" autocomplete="off">
         ${curSwitch()}
       </div>
     </div>
@@ -96,6 +130,8 @@ async function renderList(el) {
   let page = 1;
   let coins = [];
   let searchTimer;
+  let query = '';      // текущий поиск ('' = обычный список)
+  let gen = 0;         // номер запроса: ответы устаревших запросов игнорируются
 
   const rowHtml = (c) => `
     <a class="coin-row" href="#/crypto/${encodeURIComponent(c.id)}">
@@ -112,8 +148,10 @@ async function renderList(el) {
   };
 
   async function loadPage(p, { silent } = {}) {
+    const my = ++gen;
     try {
       const data = await api(`/coins/markets?vs_currency=${getCur()}&order=market_cap_desc&per_page=${PER_PAGE}&page=${p}&sparkline=true&price_change_percentage=24h`);
+      if (my !== gen || query) return;
       coins = p === 1 ? data : coins.concat(data);
       more.hidden = data.length < PER_PAGE;
       draw();
@@ -124,21 +162,41 @@ async function renderList(el) {
   }
 
   async function search(q) {
+    q = q.toLowerCase();
+    const my = ++gen;
+    more.hidden = true;
+    listEl.innerHTML = '<p>Поиск…</p>';
     try {
-      const res = await api(`/search?query=${encodeURIComponent(q)}`, 5 * 60_000);
-      const ids = res.coins.slice(0, 30).map((c) => c.id);
+      const list = await coinList();
+      const score = new Map();
+      for (const c of list) {
+        const sc = matchScore(c, q);
+        if (sc) score.set(c[0], sc);
+      }
+      // Берём до 250 лучших кандидатов и запрашиваем по ним рыночные данные
+      const ids = [...score.entries()].sort((a, b) => b[1] - a[1]).slice(0, 250).map(([id]) => id);
       if (!ids.length) { coins = []; more.hidden = true; return draw(); }
-      coins = await api(`/coins/markets?vs_currency=${getCur()}&ids=${ids.join(',')}&sparkline=true&price_change_percentage=24h`);
-      coins.sort((a, b) => (a.market_cap_rank ?? 1e9) - (b.market_cap_rank ?? 1e9));
+      const data = await api(`/coins/markets?vs_currency=${getCur()}&ids=${ids.join(',')}&per_page=250&sparkline=true&price_change_percentage=24h`);
+      if (my !== gen) return;
+      data.sort((a, b) =>
+        (score.get(b.id) - score.get(a.id)) || ((a.market_cap_rank ?? 1e9) - (b.market_cap_rank ?? 1e9)));
+      coins = data.slice(0, 100);
       more.hidden = true;
       draw();
-    } catch (e) { toast(e.message); }
+    } catch (e) {
+      if (my === gen) { listEl.innerHTML = `<p>${esc(e.message)}</p>`; }
+    }
   }
 
   el.querySelector('#q').addEventListener('input', (e) => {
     clearTimeout(searchTimer);
     const q = e.target.value.trim();
-    searchTimer = setTimeout(() => (q.length >= 2 ? search(q) : (page = 1, loadPage(1))), 400);
+    searchTimer = setTimeout(() => {
+      if (q === query) return;
+      query = q.length >= 2 ? q : '';
+      if (query) search(query);
+      else { page = 1; loadPage(1); }
+    }, 600);
   });
 
   more.addEventListener('click', async () => {
@@ -156,10 +214,18 @@ async function renderList(el) {
 
   await loadPage(1);
 
+  // Подгружаем следующую страницу, когда доскроллили до низа
+  const io = new IntersectionObserver(async ([entry]) => {
+    if (!entry.isIntersecting || more.hidden || more.disabled || query) return;
+    if (!document.body.contains(more)) return io.disconnect();
+    more.click();
+  }, { rootMargin: '600px' });
+  io.observe(more);
+
   // Автообновление первой страницы, пока экран открыт и нет поиска
   refreshTimer = setInterval(() => {
     if (!document.body.contains(listEl)) return clearInterval(refreshTimer);
-    if (!el.querySelector('#q').value.trim() && page === 1 && !document.hidden) loadPage(1, { silent: true });
+    if (!query && page === 1 && !document.hidden) loadPage(1, { silent: true });
   }, TTL + 1000);
 }
 
