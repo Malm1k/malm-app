@@ -1,6 +1,7 @@
 // Точка входа: простой роутер по хэшу (#/home, #/settings ...).
 // Новые разделы добавляются в js/modules/index.js — больше ничего трогать не нужно.
 import { modules } from './modules/index.js';
+import './install.js';
 
 const view = document.getElementById('view');
 const title = document.getElementById('page-title');

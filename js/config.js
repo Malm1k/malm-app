@@ -1,5 +1,5 @@
 // Общие настройки приложения.
-export const APP_VERSION = '0.2.1';
+export const APP_VERSION = '0.3.0';
 
 // Supabase (база данных). Пока пусто — приложение работает без базы.
 // Где взять: supabase.com → проект → Project Settings → API.
