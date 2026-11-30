@@ -120,6 +120,10 @@ export default {
       await db.from('drops').delete().eq('id', d.id);
     }
 
+    const ready = new Map();   // id → File, уже скачанный и готовый к сохранению
+    let thumbs = {};            // id → ссылка на превью картинки
+    let byId = new Map();       // id → запись drops (чтобы не ходить в базу по нажатию)
+
     async function load() {
       const { data, error } = await db.from('drops').select('*').order('created_at', { ascending: false });
       if (error) { list.innerHTML = `<div class="card"><p>${esc(error.message)}</p></div>`; return; }
@@ -129,10 +133,19 @@ export default {
       const old = data.filter((d) => new Date(d.created_at).getTime() < cutoff);
       if (old.length) { await Promise.all(old.map(remove)); }
       const items = data.filter((d) => !old.includes(d));
+      byId = new Map(items.map((d) => [d.id, d]));
 
       const used = items.reduce((s, d) => s + (d.file_size || 0), 0);
       el.querySelector('#usage').textContent =
         `Занято ${fmtSize(used)} из ${fmtSize(QUOTA)} · элементы хранятся ${KEEP_DAYS} дней`;
+
+      // Превью для картинок (подписанные ссылки на час, одним запросом)
+      const imgs = items.filter((d) => d.kind === 'file' && d.chunks <= 1 && /^image\//.test(d.mime || ''));
+      thumbs = {};
+      if (imgs.length) {
+        const { data: urls } = await db.storage.from('drops').createSignedUrls(imgs.map((d) => d.file_path), 3600);
+        (urls || []).forEach((u, i) => { if (u.signedUrl) thumbs[imgs[i].id] = u.signedUrl; });
+      }
 
       list.innerHTML = items.length
         ? items.map(item).join('')
@@ -141,12 +154,19 @@ export default {
 
     function item(d) {
       const meta = `<span class="muted small">${esc(d.device || '')} · ${timeAgo(d.created_at)}</span>`;
-      const content = d.kind === 'text'
-        ? `<div class="drop-text">${linkify(esc(d.body))}</div>`
-        : `<div class="drop-file">📄 <b>${esc(d.file_name)}</b> <span class="muted small">${fmtSize(d.file_size)}</span></div>`;
+      let content;
+      if (d.kind === 'text') {
+        content = `<div class="drop-text">${linkify(esc(d.body))}</div>`;
+      } else {
+        const img = thumbs[d.id]
+          ? `<img class="drop-img" src="${esc(thumbs[d.id])}" alt="${esc(d.file_name)}" loading="lazy" onerror="this.remove()">`
+          : '';
+        content = `${img}<div class="drop-file">${img ? '🖼' : '📄'} <b>${esc(d.file_name)}</b> <span class="muted small">${fmtSize(d.file_size)}</span></div>`;
+      }
+      const isReady = ready.has(d.id);
       const actions = d.kind === 'text'
         ? `<button class="secondary sm" data-act="copy" data-id="${d.id}">Копировать</button>`
-        : `<button class="secondary sm" data-act="open" data-id="${d.id}">Скачать</button>`;
+        : `<button class="${isReady ? '' : 'secondary '}sm" data-act="open" data-id="${d.id}">${isReady ? 'Сохранить ↗' : 'Скачать'}</button>`;
       return `<div class="card drop">
         ${content}
         <div class="drop-foot">${meta}<span class="btn-row">${actions}
@@ -154,53 +174,80 @@ export default {
       </div>`;
     }
 
-    async function download(d, btn) {
-      // Один кусок — обычная ссылка (быстро, без загрузки в память)
-      if (d.chunks <= 1) {
-        const { data, error } = await db.storage.from('drops').createSignedUrl(d.file_path, 600, { download: d.file_name });
-        if (error) return toast(error.message);
-        return window.open(data.signedUrl, '_blank');
-      }
-      // Несколько частей — скачиваем и склеиваем
+    const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+    // Скачивает файл (все части) внутрь приложения и возвращает File
+    async function fetchFile(d, btn) {
       const parts = [];
       const paths = partPaths(d);
       for (let i = 0; i < paths.length; i++) {
-        btn.textContent = `${i + 1}/${paths.length}…`;
+        btn.textContent = paths.length > 1 ? `${i + 1}/${paths.length}…` : 'Загрузка…';
         const { data, error } = await db.storage.from('drops').download(paths[i]);
-        if (error) { btn.textContent = 'Скачать'; return toast(error.message); }
+        if (error) throw error;
         parts.push(data);
       }
-      btn.textContent = 'Скачать';
-      const file = new File(parts, d.file_name, { type: d.mime || 'application/octet-stream' });
-      // На iPhone/iPad удобнее через «Поделиться» → «Сохранить в Файлы»
-      if (navigator.canShare?.({ files: [file] }) && /iPhone|iPad/.test(navigator.userAgent)) {
-        try { await navigator.share({ files: [file] }); return; } catch { /* отменили — скачаем обычно */ }
-      }
+      return new File(parts, d.file_name, { type: d.mime || 'application/octet-stream' });
+    }
+
+    function saveToDisk(file) {
       const url = URL.createObjectURL(file);
-      const a = Object.assign(document.createElement('a'), { href: url, download: d.file_name });
+      const a = Object.assign(document.createElement('a'), { href: url, download: file.name });
       document.body.appendChild(a);
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     }
 
+    // iPhone/iPad: системное «Поделиться» открывается только сразу по нажатию, поэтому
+    // 1-е нажатие — скачиваем файл внутрь приложения, 2-е («Сохранить ↗») — открываем «Поделиться»
+    // → «Сохранить изображение» / «Сохранить в Файлы». На ПК файл сохраняется сразу.
+    async function onDownload(d, btn) {
+      const file = ready.get(d.id);
+      if (file) {
+        if (isIOS && navigator.canShare?.({ files: [file] })) {
+          try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') saveToDisk(file); }
+        } else {
+          saveToDisk(file);
+        }
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const f = await fetchFile(d, btn);
+        if (isIOS && navigator.canShare?.({ files: [f] })) {
+          ready.set(d.id, f);
+          btn.textContent = 'Сохранить ↗';
+          btn.classList.remove('secondary');
+          toast('Готово — нажми «Сохранить»');
+        } else {
+          btn.textContent = 'Скачать';
+          saveToDisk(f);
+        }
+      } catch (e) {
+        btn.textContent = 'Скачать';
+        toast('Не удалось скачать: ' + (e.message || e));
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
     list.addEventListener('click', async (e) => {
       const b = e.target.closest('button[data-act]');
       if (!b) return;
-      const { data: d } = await db.from('drops').select('*').eq('id', b.dataset.id).single();
+      const id = b.dataset.id;
+      const d = byId.get(id);   // без запроса к базе: iOS разрешает копирование/«Поделиться» только сразу по нажатию
       if (!d) return;
       if (b.dataset.act === 'copy') {
-        await navigator.clipboard.writeText(d.body);
-        toast('Скопировано');
+        try { await navigator.clipboard.writeText(d.body); toast('Скопировано'); }
+        catch { toast('Не удалось скопировать'); }
       } else if (b.dataset.act === 'open') {
-        b.disabled = true;
-        try { await download(d, b); } finally { b.disabled = false; }
+        await onDownload(d, b);
       } else if (b.dataset.act === 'del') {
+        ready.delete(id);
         await remove(d);
         await load();
       }
     });
-
     await load();
 
     if (channel) db.removeChannel(channel);
