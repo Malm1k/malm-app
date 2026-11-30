@@ -1,7 +1,7 @@
 // Service worker MALM.
 // При каждом изменении файлов приложения увеличивай CACHE_VERSION,
 // чтобы на телефонах подтянулась новая версия.
-const CACHE_VERSION = 'malm-v0.4.0';
+const CACHE_VERSION = 'malm-v0.5.0';
 
 const ASSETS = [
   './',
@@ -16,7 +16,8 @@ const ASSETS = [
   './js/auth.js',
   './js/data/ukraine-map.js',
   './js/modules/war.js',
-  './js/modules/airdrop.js',
+  './js/modules/malmdrop.js',
+  './js/modules/crypto.js',
   './js/modules/index.js',
   './js/modules/home.js',
   './js/modules/settings.js',

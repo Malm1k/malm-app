@@ -6,7 +6,8 @@
 // Первый элемент массива — стартовый экран.
 import home from './home.js';
 import war from './war.js';
-import airdrop from './airdrop.js';
+import crypto from './crypto.js';
+import drop from './malmdrop.js';
 import settings from './settings.js';
 
-export const modules = [home, war, airdrop, settings];
+export const modules = [home, war, crypto, drop, settings];

@@ -376,3 +376,79 @@ textarea { resize: vertical; min-height: 84px; }
 }
 .loc input { accent-color: var(--accent); width: 18px; height: 18px; }
 .loc.on { background: var(--glass-bg-strong); box-shadow: inset 0 1px 0 var(--glass-hl); }
+
+/* ---------- Задачи ---------- */
+.task-list { padding: 6px 14px; }
+.task {
+  display: flex; align-items: flex-start; gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.task:last-child { border-bottom: 0; }
+.task .check {
+  flex: none; width: 26px; height: 26px; padding: 0; margin-top: 1px;
+  border-radius: 50%;
+  background: transparent; box-shadow: none;
+  border: 2px solid var(--glass-border);
+  color: #fff; font-size: 14px; line-height: 1;
+}
+.task.is-done .check { background: var(--accent); border-color: var(--accent); }
+.task-body { flex: 1; min-width: 0; cursor: pointer; }
+.task-title { font-weight: 600; word-break: break-word; }
+.task-desc { color: var(--muted); font-size: 14px; white-space: pre-wrap; word-break: break-word; margin-top: 2px; }
+.task.is-done .task-title { text-decoration: line-through; color: var(--muted); }
+.icon-btn {
+  flex: none; padding: 4px 8px; background: transparent; border: 0; box-shadow: none;
+  color: var(--muted); font-size: 14px;
+}
+.task.editing { padding: 14px 0; }
+button.danger { color: #ff5a6a; }
+
+/* ---------- Прогресс загрузки ---------- */
+.progress { height: 6px; border-radius: 999px; background: var(--glass-bg-strong); overflow: hidden; }
+.progress > div { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 0.3s ease; }
+
+/* ---------- Крипта ---------- */
+.crypto-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.crypto-head input { flex: 1; min-width: 180px; }
+.seg {
+  display: inline-flex; padding: 3px; gap: 2px;
+  border-radius: 999px; background: var(--glass-bg); border: 1px solid var(--glass-border);
+}
+.seg button {
+  padding: 6px 12px; font-size: 13px; border-radius: 999px;
+  background: transparent; border: 0; box-shadow: none; color: var(--muted);
+}
+.seg button.on { background: var(--glass-bg-strong); color: var(--text); box-shadow: inset 0 1px 0 var(--glass-hl); }
+.coin-list { padding: 4px 10px; }
+.coin-row {
+  display: grid;
+  grid-template-columns: 26px 28px minmax(0, 1fr) 64px auto;
+  align-items: center; gap: 10px;
+  padding: 11px 4px;
+  color: inherit; text-decoration: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+.coin-row:last-child { border-bottom: 0; }
+.coin-row img { border-radius: 50%; }
+.coin-row .rank { font-size: 12px; text-align: right; }
+.coin-name { display: flex; flex-direction: column; min-width: 0; }
+.coin-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.coin-price { display: flex; flex-direction: column; align-items: flex-end; font-variant-numeric: tabular-nums; }
+.spark { width: 64px; height: 24px; }
+.spark polyline { fill: none; stroke-width: 1.6; vector-effect: non-scaling-stroke; }
+.spark.up polyline { stroke: #3ddc84; }
+.spark.down polyline { stroke: #ff5a6a; }
+.up { color: #3ddc84; }
+.down { color: #ff5a6a; }
+.back { display: inline-block; margin: 0 0 12px 4px; color: var(--accent); text-decoration: none; font-weight: 600; }
+.coin-title { display: flex; gap: 14px; align-items: center; }
+.coin-title img { border-radius: 50%; }
+.coin-title h2 { margin: 0; }
+.coin-big { font-size: 34px; font-weight: 800; letter-spacing: -0.02em; margin-top: 12px; font-variant-numeric: tabular-nums; }
+.coin-big span { font-size: 17px; font-weight: 600; margin-left: 8px; letter-spacing: 0; }
+.chart { height: 300px; margin-top: 14px; }
+@media (min-width: 900px) { .chart { height: 420px; } }
+.stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px; }
+.stats-grid > div { display: flex; flex-direction: column; gap: 2px; }
+@media (max-width: 380px) { .spark { display: none; } .coin-row { grid-template-columns: 22px 28px minmax(0,1fr) auto; } }

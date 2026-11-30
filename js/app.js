@@ -18,8 +18,8 @@ async function route() {
   const id = location.hash.replace(/^#\/?/, '').split('/')[0] || modules[0].id;
   const mod = modules.find((m) => m.id === id) || modules[0];
 
-  title.textContent = mod.title === modules[0].title ? 'MALM' : mod.title;
-  document.title = mod.title === modules[0].title ? 'MALM' : `${mod.title} · MALM`;
+  title.textContent = mod.title;
+  document.title = `${mod.title} · MALM`;
   tabbar.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.dataset.id === mod.id));
 
   view.innerHTML = '';
