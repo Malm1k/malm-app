@@ -1,0 +1,43 @@
+// Экран «Система»: версия, установка на экран Домой, статус сети и базы данных.
+import { APP_VERSION } from '../config.js';
+import { dbStatus } from '../db.js';
+
+export default {
+  id: 'settings',
+  title: 'Система',
+  icon: '⚙︎',
+  async render(el) {
+    const standalone =
+      window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+
+    el.innerHTML = `
+      <div class="card">
+        <div class="row"><span>Версия</span><span class="badge">${APP_VERSION}</span></div>
+        <div class="row"><span>Режим</span>
+          <span class="badge ${standalone ? 'ok' : 'warn'}">${standalone ? 'Приложение' : 'Браузер'}</span></div>
+        <div class="row"><span>Сеть</span>
+          <span class="badge ${navigator.onLine ? 'ok' : 'warn'}">${navigator.onLine ? 'Онлайн' : 'Офлайн'}</span></div>
+        <div class="row"><span>База данных</span><span class="badge" id="db-badge">проверка…</span></div>
+      </div>
+      ${standalone ? '' : `
+      <div class="card">
+        <h2>Установить на iPhone / iPad</h2>
+        <p>Открой сайт в Safari → кнопка «Поделиться» → «На экран Домой».</p>
+      </div>`}
+      <button class="secondary" id="reload">Обновить приложение</button>
+    `;
+
+    el.querySelector('#reload').addEventListener('click', async () => {
+      const regs = (await navigator.serviceWorker?.getRegistrations?.()) || [];
+      await Promise.all(regs.map((r) => r.update()));
+      location.reload();
+    });
+
+    const s = await dbStatus();
+    const badge = el.querySelector('#db-badge');
+    if (badge) {
+      badge.textContent = s.label;
+      badge.className = `badge ${s.ok ? 'ok' : 'warn'}`;
+    }
+  },
+};
