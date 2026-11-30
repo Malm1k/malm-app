@@ -5,6 +5,8 @@
 //   3) добавить путь к файлу в список ASSETS в sw.js
 // Первый элемент массива — стартовый экран.
 import home from './home.js';
+import war from './war.js';
+import airdrop from './airdrop.js';
 import settings from './settings.js';
 
-export const modules = [home, settings];
+export const modules = [home, war, airdrop, settings];

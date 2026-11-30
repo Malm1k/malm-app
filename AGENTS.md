@@ -16,8 +16,10 @@ MALM — личное веб-приложение владельца (PWA). От
   Деплой автоматически при push в `main` (`.github/workflows/deploy.yml`, источник Pages = GitHub Actions).
 - Всё хранится только в этом репозитории. Владелец не держит локальную копию —
   работай с репо напрямую и всегда пушь изменения в `main`.
-- База данных: Supabase (опционально). Настройки в `js/config.js`, клиент в `js/db.js`.
-  Пока ключи пустые — приложение работает без базы.
+- База данных: **Supabase**, проект `malm-app` (ref `tbukoipxpowegsqumgnl`, аккаунт Malm1k через GitHub).
+  URL и publishable key — в `js/config.js`, клиент — `getDb()` в `js/db.js`.
+  Вход: почта + пароль (`js/auth.js`). Все личные таблицы под RLS (`user_id = auth.uid()`).
+  Схема БД — `supabase/migrations/*.sql` (применять в Supabase → SQL Editor, в порядке имён).
 
 ## Структура
 ```
@@ -27,6 +29,13 @@ js/app.js               — роутер по хэшу (#/id), регистра�
 js/modules/index.js     — РЕЕСТР РАЗДЕЛОВ (первый = стартовый экран)
 js/modules/*.js         — разделы: { id, title, icon, inTabbar?, render(el) }
 js/config.js            — версия приложения, ключи Supabase
+js/auth.js              — вход/регистрация/выход, renderLogin(el, onDone)
+js/ui.js                — esc(), toast(), deviceName(), timeAgo(), fmtSize()
+js/install.js           — установка на ПК/телефон
+js/data/ukraine-map.js  — контуры областей (SVG), uid = id областей alerts.in.ua
+js/modules/war.js       — «Война»: карта тревог, активные тревоги, выбор областей для push
+js/modules/airdrop.js   — «AirDrop»: текст/файлы между устройствами (таблица drops + бакет drops)
+supabase/migrations/    — SQL-схема базы
 js/db.js                — getDb() → клиент Supabase или null
 sw.js                   — service worker: кэш/офлайн, список ASSETS
 manifest.webmanifest    — PWA-манифест
@@ -65,10 +74,21 @@ icons/                  — иконки приложения
   чтобы схема была видна любой нейросети.
 - После изменений кратко допиши пункт в раздел «Журнал» ниже.
 
+## Тревоги (alerts.in.ua)
+- Источник — API alerts.in.ua (`https://api.alerts.in.ua`, токен). Уровни: `alert_level` = red | yellow.
+- **Токен никогда не попадает в код клиента/репозиторий** — только в секреты Supabase Edge Function.
+- Лимит API ~8–10 запросов/мин. Сервер опрашивает API, пишет в `alert_state`
+  (location_uid, location_type, oblast_uid, level, changed_at) и шлёт web-push подписчикам
+  (`push_subscriptions`) по их `alert_locations`. Клиент только читает `alert_state` (Realtime).
+- Карты дронов — только ссылки на внешние сервисы (map.war-monitor.org), данных о целях у нас нет.
+- В интерфейсе всегда напоминание: это не официальное оповещение.
+
 ## Журнал
 - 0.1.0 — каркас: PWA, роутер модулей, экраны «Главная» и «Система», заготовка Supabase,
   автодеплой на GitHub Pages.
 - 0.2.0 — дизайн «жидкое стекло» в красных тонах, парящая панель вкладок, новая красная иконка.
+- 0.4.0 — Supabase: вход, вкладки «Война» (карта тревог по областям, выбор областей) и «AirDrop»
+  (текст и файлы до 50 МБ, Realtime). Серверная часть тревог и push — ждёт токен alerts.in.ua.
 - 0.3.0 — ПК-версия: на экранах ≥900px вкладки становятся боковой стеклянной панелью;
   `js/install.js` — установка на ПК (кнопка для Chrome/Edge, подсказка для Safari/iOS).
 - 0.2.1 — иконки переименованы в `-v2` (сброс кэша iOS), service worker берёт свежие файлы в обход HTTP-кэша.

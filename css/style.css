@@ -287,3 +287,92 @@ input, textarea {
     inset 0 1px 0 var(--glass-hl),
     0 2px 10px rgba(0, 0, 0, 0.15);
 }
+
+/* ---------- Общие мелочи ---------- */
+.stack { display: flex; flex-direction: column; gap: 12px; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.small { font-size: 13px; }
+a.btn { display: inline-block; text-decoration: none; text-align: center; }
+a.btn.secondary {
+  color: var(--text);
+  background: var(--glass-bg-strong);
+  border-color: var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-hl), var(--glass-shadow);
+}
+button.sm { padding: 7px 14px; font-size: 14px; }
+button:disabled { opacity: 0.6; }
+textarea { resize: vertical; min-height: 84px; }
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + 100px);
+  transform: translate(-50%, 20px);
+  z-index: 50;
+  padding: 12px 20px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 15px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+@media (min-width: 900px) { .toast { bottom: 32px; } }
+
+/* ---------- AirDrop ---------- */
+.drop-zone {
+  display: block;
+  padding: 18px;
+  text-align: center;
+  border: 1.5px dashed var(--glass-border);
+  border-radius: 18px;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+.drop-zone.over { background: var(--glass-bg-strong); color: var(--text); }
+.drop .drop-text { white-space: pre-wrap; word-break: break-word; }
+.drop .drop-text a { color: var(--accent); }
+.drop .drop-file { word-break: break-all; }
+.drop-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+
+/* ---------- Карта тревог ---------- */
+.map-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.ua-map { width: 100%; height: auto; display: block; }
+.ua-map path, .ua-map circle {
+  stroke: rgba(255, 255, 255, 0.35);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+  transition: fill 0.4s ease;
+}
+.ua-map .none    { fill: rgba(255, 255, 255, 0.08); }
+.ua-map .yellow  { fill: rgba(255, 196, 0, 0.75); }
+.ua-map .red     { fill: rgba(255, 40, 60, 0.85); }
+.ua-map .partial { fill: rgba(255, 140, 60, 0.45); }
+.ua-map circle   { stroke: #fff; stroke-width: 2; }
+@media (prefers-color-scheme: light) {
+  .ua-map path, .ua-map circle { stroke: rgba(120, 20, 30, 0.35); }
+  .ua-map .none { fill: rgba(255, 255, 255, 0.6); }
+}
+.legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+.legend .lg { display: inline-block; width: 12px; height: 12px; border-radius: 4px; margin-right: 6px; vertical-align: -1px; }
+.lg.red { background: rgb(255, 40, 60); }
+.lg.yellow { background: rgb(255, 196, 0); }
+.lg.partial { background: rgba(255, 140, 60, 0.7); }
+.lg.none { background: rgba(255, 255, 255, 0.2); border: 1px solid var(--glass-border); }
+.badge.lvl-red { color: #ff5a6a; }
+.badge.lvl-yellow { color: #ffc400; }
+
+.loc-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin-top: 14px; }
+.loc {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  font-size: 14px;
+  cursor: pointer;
+}
+.loc input { accent-color: var(--accent); width: 18px; height: 18px; }
+.loc.on { background: var(--glass-bg-strong); box-shadow: inset 0 1px 0 var(--glass-hl); }

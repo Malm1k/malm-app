@@ -1,9 +1,8 @@
 // Общие настройки приложения.
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.4.0';
 
-// Supabase (база данных). Пока пусто — приложение работает без базы.
-// Где взять: supabase.com → проект → Project Settings → API.
-// anon key — публичный ключ, его можно хранить в коде (доступ ограничивается правилами RLS в Supabase).
-// НИКОГДА не вставляй сюда service_role key.
-export const SUPABASE_URL = '';
-export const SUPABASE_ANON_KEY = '';
+// Supabase (база данных, вход, файлы). Проект: malm-app (supabase.com, аккаунт Malm1k через GitHub).
+// Publishable key — публичный, его можно хранить в коде: доступ к данным ограничен правилами RLS.
+// НИКОГДА не вставляй сюда secret key / service_role key.
+export const SUPABASE_URL = 'https://tbukoipxpowegsqumgnl.supabase.co';
+export const SUPABASE_ANON_KEY = 'sb_publishable_kflMwhqSze9LO-fEPtLbmg_4x2eQ185';

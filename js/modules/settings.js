@@ -1,6 +1,8 @@
 // Экран «Система»: версия, установка на экран Домой, статус сети и базы данных.
 import { APP_VERSION } from '../config.js';
 import { dbStatus } from '../db.js';
+import { getUser, signOut } from '../auth.js';
+import { esc } from '../ui.js';
 import { isStandalone, installHint, canPromptInstall, promptInstall } from '../install.js';
 
 export default {
@@ -18,7 +20,9 @@ export default {
         <div class="row"><span>Сеть</span>
           <span class="badge ${navigator.onLine ? 'ok' : 'warn'}">${navigator.onLine ? 'Онлайн' : 'Офлайн'}</span></div>
         <div class="row"><span>База данных</span><span class="badge" id="db-badge">проверка…</span></div>
+        <div class="row"><span>Аккаунт</span><span class="badge" id="acc">…</span></div>
       </div>
+      <button class="secondary" id="logout" style="display:none;margin-bottom:12px">Выйти из аккаунта</button>
       ${standalone ? '' : `
       <div class="card">
         <h2>Установить как приложение</h2>
@@ -40,6 +44,14 @@ export default {
       installBtn.addEventListener('click', async () => {
         if (await promptInstall()) installBtn.textContent = 'Установлено ✓';
       });
+    }
+
+    const user = await getUser();
+    el.querySelector('#acc').textContent = user ? user.email : 'не выполнен вход';
+    if (user) {
+      const lo = el.querySelector('#logout');
+      lo.style.display = '';
+      lo.addEventListener('click', async () => { await signOut(); this.render(el); });
     }
 
     const s = await dbStatus();
