@@ -29,7 +29,7 @@ export function fmtSize(b) {
 }
 
 let toastTimer;
-export function toast(msg) {
+export function toast(msg, ms = 2200) {
   let t = document.getElementById('toast');
   if (!t) {
     t = document.createElement('div');
@@ -40,5 +40,32 @@ export function toast(msg) {
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+  toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+// Окно подтверждения опасного действия (вместо системного confirm)
+export function confirmSheet({ title, text, ok = 'Подтвердить', cancel = 'Отмена', onOk }) {
+  const wrap = document.createElement('div');
+  wrap.className = 'sheet-backdrop';
+  wrap.innerHTML = `
+    <div class="sheet glass confirm" role="alertdialog" aria-label="${esc(title)}">
+      <div class="sheet-grip"></div>
+      <h2>${esc(title)}</h2>
+      <p>${esc(text)}</p>
+      <div class="btn-row" style="margin-top:16px">
+        <button class="danger-fill" data-ok>${esc(ok)}</button>
+        <button class="secondary" data-cancel>${esc(cancel)}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(wrap);
+  requestAnimationFrame(() => wrap.classList.add('open'));
+  const close = () => { wrap.classList.remove('open'); setTimeout(() => wrap.remove(), 250); };
+  wrap.addEventListener('click', async (e) => {
+    if (e.target === wrap || e.target.closest('[data-cancel]')) return close();
+    const b = e.target.closest('[data-ok]');
+    if (!b) return;
+    b.disabled = true;
+    b.textContent = 'Удаляю…';
+    try { await onOk?.(); } finally { close(); }
+  });
 }

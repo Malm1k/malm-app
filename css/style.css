@@ -16,9 +16,10 @@
   --glass-shadow: 0 10px 40px rgba(0, 0, 0, 0.35);
   --glass-blur: blur(28px) saturate(180%);
 
-  --blob-1: #ff2d46;
-  --blob-2: #ff7a3d;
-  --blob-3: #b0123b;
+  --blob-1: #d4142f;
+  --blob-2: #c4521f;
+  --blob-3: #7a0d27;
+  --field-bg: rgba(0, 0, 0, 0.28);
 
   --radius: 26px;
   --safe-top: env(safe-area-inset-top, 0px);
@@ -40,13 +41,15 @@
     --blob-1: #ff6b7a;
     --blob-2: #ffb08a;
     --blob-3: #ff4d6d;
+    --field-bg: rgba(255, 255, 255, 0.65);
     color-scheme: light;
   }
 }
 
 * { box-sizing: border-box; }
 
-html { background: var(--bg); }
+html { background: var(--bg); overscroll-behavior-y: none; }
+body { overscroll-behavior-y: none; }
 
 html, body {
   margin: 0;
@@ -76,7 +79,7 @@ body::before {
     radial-gradient(45% 40% at 40% 95%, var(--blob-3) 0%, transparent 70%),
     var(--bg);
   filter: blur(30px);
-  opacity: 0.9;
+  opacity: 0.75;
   animation: drift 24s ease-in-out infinite alternate;
 }
 
@@ -131,6 +134,10 @@ body::before {
   box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.06);
 }
 
+.topbar::after {   /* фон шапки продолжается вверх — край не виден при оттягивании */
+  content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 400px;
+  background: inherit; backdrop-filter: inherit; -webkit-backdrop-filter: inherit;
+}
 .topbar h1 {
   margin: 0;
   font-size: 28px;
@@ -220,14 +227,16 @@ input, textarea {
   width: 100%;
   font: inherit;
   color: var(--text);
-  background: var(--glass-bg);
+  background: var(--field-bg);
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border);
   border-radius: 16px;
   padding: 13px 16px;
-  box-shadow: inset 0 1px 0 var(--glass-hl);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
 }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: .8; }
+select { background: var(--field-bg) !important; }
 
 /* ---------- Парящая панель вкладок ---------- */
 .tabbar {
@@ -261,8 +270,10 @@ input, textarea {
 }
 .tabbar a .ico { font-size: 22px; line-height: 1.1; }
 
-/* ---------- ПК / широкие экраны: боковая стеклянная панель ---------- */
+/* ---------- ПК / широкие экраны: боковая панель + контент по центру ---------- */
 @media (min-width: 900px) {
+  :root { --side: 136px; --content: 1100px; --col-left: max(var(--side), calc((100vw - var(--content)) / 2)); }
+
   .tabbar {
     left: 16px;
     top: 50%;
@@ -275,9 +286,20 @@ input, textarea {
   }
   .tabbar a { flex: none; padding: 12px 6px; border-radius: 22px; }
 
-  .topbar { padding-left: 152px; }
-  .view { padding: 28px 32px 48px 152px; max-width: 1100px; margin: 0; }
+  .topbar { padding-left: calc(var(--col-left) + 16px); padding-right: max(24px, calc((100vw - var(--content)) / 2)); }
+  .view {
+    max-width: none; width: auto;
+    margin: 0;
+    padding: 28px max(24px, calc((100vw - var(--content)) / 2)) 48px calc(var(--col-left) + 16px);
+  }
+  .sheet { background: color-mix(in srgb, var(--bg) 94%, transparent); }
+  /* Война: карта слева, остальное справа */
+  .war-layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(320px, 1fr); gap: 16px; align-items: start; }
+  .war-layout > .col { display: flex; flex-direction: column; }
+  .war-layout .card { margin-bottom: 16px; }
+  .map-card { position: sticky; top: 92px; }
 }
+@media (min-width: 900px) and (max-width: 1199px) { .war-layout { grid-template-columns: 1fr; } .map-card { position: static; } }
 
 /* Активная вкладка — «капля» стекла внутри стекла */
 .tabbar a.active {
@@ -610,3 +632,21 @@ input[type="datetime-local"] { min-height: 46px; }
   padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap;
   color: #ffc400;
 }
+
+.flag { width: 22px; height: 16px; object-fit: cover; border-radius: 3px; box-shadow: 0 0 0 1px rgba(255,255,255,.15); vertical-align: -2px; }
+.fx-flag { display: grid; place-items: center; }
+.fx-flag .flag { width: 26px; height: 19px; }
+.fx-cc .flag { margin-right: 4px; }
+/* MalmDrop: выбранные файлы, очистка */
+.picked { display: flex; flex-direction: column; gap: 6px; }
+.picked:empty { display: none; }
+.pick-item { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; border-radius: 12px; background: var(--field-bg); }
+.pick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 10px; }
+.usage-row p { margin: 0; }
+button.danger-fill { background: linear-gradient(180deg, #ff4d5e, #c8102e); }
+.sheet.confirm p { color: var(--muted); }
+/* Карточки внутри нижней панели — без второго слоя стекла (иначе пересвет) */
+.sheet .card { background: var(--field-bg); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; }
+.sheet .card::before { display: none; }
+.usage-row button { white-space: nowrap; flex: none; }

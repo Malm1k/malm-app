@@ -48,6 +48,7 @@ export default {
     const db = await getDb();
 
     el.innerHTML = `
+      <div class="war-layout"><div class="col">
       <div class="card map-card">
         <div class="map-head">
           <h2>Карта тревог</h2>
@@ -67,6 +68,7 @@ export default {
           <span><i class="lg none"></i>Нет тревоги</span>
         </div>
       </div>
+      </div><div class="col">
 
       <div class="card" id="now-card"></div>
 
@@ -91,7 +93,8 @@ export default {
           <a class="btn" href="https://map.war-monitor.org" target="_blank" rel="noopener">Карта monitor</a>
           <a class="btn secondary" href="https://alerts.in.ua" target="_blank" rel="noopener">alerts.in.ua</a>
         </div>
-      </div>`;
+      </div>
+      </div></div>`;
 
     const svg = el.querySelector('.ua-map');
     const nowCard = el.querySelector('#now-card');

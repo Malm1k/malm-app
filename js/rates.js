@@ -80,3 +80,11 @@ export function fmtRate(v, digits = 2) {
   if (v == null || Number.isNaN(v)) return '—';
   return v.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
+
+// Флаг картинкой (Windows не рисует emoji-флаги — показывает буквы «US», «EU»)
+const NO_FLAG = { XAU: '🥇', XAG: '🥈', XPT: '⚪', XPD: '⚪', XDR: '🌐' };
+export function flagImg(cc) {
+  if (NO_FLAG[cc]) return `<span class="flag-emoji">${NO_FLAG[cc]}</span>`;
+  const code = cc === 'EUR' ? 'eu' : cc.slice(0, 2).toLowerCase();
+  return `<img class="flag" src="https://flagcdn.com/w40/${code}.png" alt="" loading="lazy" onerror="this.replaceWith(document.createTextNode('💱'))">`;
+}

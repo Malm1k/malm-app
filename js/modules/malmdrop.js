@@ -4,7 +4,7 @@
 // (<path>.part0, .part1 ...), а при скачивании собираются обратно. Файлы старше KEEP_DAYS удаляются сами.
 import { getDb } from '../db.js';
 import { getUser, renderLogin } from '../auth.js';
-import { esc, deviceName, timeAgo, fmtSize, toast } from '../ui.js';
+import { esc, deviceName, timeAgo, fmtSize, toast, confirmSheet } from '../ui.js';
 
 const CHUNK = 45 * 1024 * 1024;
 const MAX_FILE = 500 * 1024 * 1024;
@@ -31,10 +31,14 @@ export default {
             <input type="file" name="files" multiple hidden>
             <span id="zone-label"></span>
           </label>
+          <div class="picked" id="picked"></div>
           <div class="progress" id="prog" hidden><div></div></div>
           <button type="submit">Отправить на все устройства</button>
         </form>
-        <p class="muted small" style="margin-top:10px" id="usage"></p>
+        <div class="usage-row">
+          <p class="muted small" id="usage"></p>
+          <button type="button" class="secondary sm danger" id="clear-all" hidden>Очистить всё</button>
+        </div>
       </div>
       <div id="drops"></div>`;
 
@@ -45,21 +49,34 @@ export default {
     const fileInput = form.files;
     const defaultLabel = `＋ Выбрать файлы или перетащить сюда (до ${MAX_FILE / 1048576} МБ)`;
 
+    // Выбранные файлы копятся: можно выбирать несколько раз и перетаскивать пачками
+    let picked = [];
     const showPicked = () => {
-      const fs = [...fileInput.files];
-      el.querySelector('#zone-label').textContent = fs.length
-        ? `Выбрано: ${fs.length} (${fmtSize(fs.reduce((s, f) => s + f.size, 0))})`
-        : defaultLabel;
+      el.querySelector('#zone-label').textContent = picked.length ? '＋ Добавить ещё файлы' : defaultLabel;
+      el.querySelector('#picked').innerHTML = picked.map((f, i) => `
+        <span class="pick-item"><span class="pick-name">${esc(f.name)}</span>
+          <span class="muted small">${fmtSize(f.size)}</span>
+          <button type="button" class="icon-btn" data-unpick="${i}" aria-label="Убрать">✕</button></span>`).join('')
+        + (picked.length > 1 ? `<span class="muted small">Всего: ${picked.length} · ${fmtSize(picked.reduce((s, f) => s + f.size, 0))}</span>` : '');
+    };
+    const addFiles = (files) => {
+      for (const f of files) {
+        if (!picked.some((p) => p.name === f.name && p.size === f.size && p.lastModified === f.lastModified)) picked.push(f);
+      }
+      showPicked();
     };
     showPicked();
-    fileInput.addEventListener('change', showPicked);
+    fileInput.addEventListener('change', () => { addFiles([...fileInput.files]); fileInput.value = ''; });
+    el.querySelector('#picked').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-unpick]');
+      if (b) { picked.splice(+b.dataset.unpick, 1); showPicked(); }
+    });
     zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('over'); });
     zone.addEventListener('dragleave', () => zone.classList.remove('over'));
     zone.addEventListener('drop', (e) => {
       e.preventDefault();
       zone.classList.remove('over');
-      fileInput.files = e.dataTransfer.files;
-      showPicked();
+      addFiles([...e.dataTransfer.files]);
     });
 
     const setProgress = (p, text) => {
@@ -71,40 +88,53 @@ export default {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const body = form.body.value.trim();
-      const files = [...fileInput.files];
+      const files = [...picked];
       if (!body && !files.length) return toast('Добавь текст или файл');
       const btn = form.querySelector('button[type=submit]');
       btn.disabled = true;
+      const failed = [];
+      let done = 0;
       try {
         const device = deviceName();
         if (body) {
           const { error } = await db.from('drops').insert({ kind: 'text', body, device });
           if (error) throw error;
+          form.body.value = '';
         }
-        const total = files.reduce((s, f) => s + f.size, 0);
+        const total = files.reduce((s, f) => s + f.size, 0) || 1;
         let sent = 0;
-        for (const f of files) {
-          if (f.size > MAX_FILE) { toast(`${f.name}: больше ${MAX_FILE / 1048576} МБ`); continue; }
+        for (const [n, f] of files.entries()) {
+          if (f.size > MAX_FILE) { failed.push(`${f.name}: больше ${MAX_FILE / 1048576} МБ`); continue; }
           const base = `${user.id}/${crypto.randomUUID()}/${safeName(f.name)}`;
           const chunks = Math.max(1, Math.ceil(f.size / CHUNK));
-          for (let i = 0; i < chunks; i++) {
-            const part = f.slice(i * CHUNK, Math.min(f.size, (i + 1) * CHUNK));
-            const path = chunks > 1 ? `${base}.part${i}` : base;
-            setProgress(sent / total, chunks > 1 ? `${f.name}: часть ${i + 1}/${chunks}…` : `Загрузка ${f.name}…`);
-            const up = await db.storage.from('drops').upload(path, part, {
-              contentType: chunks > 1 ? 'application/octet-stream' : f.type || undefined,
+          const uploaded = [];
+          try {
+            for (let i = 0; i < chunks; i++) {
+              const part = f.slice(i * CHUNK, Math.min(f.size, (i + 1) * CHUNK));
+              const path = chunks > 1 ? `${base}.part${i}` : base;
+              setProgress(sent / total, `${files.length > 1 ? `${n + 1}/${files.length} · ` : ''}${chunks > 1 ? `часть ${i + 1}/${chunks} · ` : ''}${f.name}`);
+              const up = await db.storage.from('drops').upload(path, part, {
+                contentType: chunks > 1 ? 'application/octet-stream' : f.type || 'application/octet-stream',
+              });
+              if (up.error) throw up.error;
+              uploaded.push(path);
+              sent += part.size;
+            }
+            const { error } = await db.from('drops').insert({
+              kind: 'file', file_path: base, file_name: f.name, file_size: f.size, mime: f.type, device, chunks,
             });
-            if (up.error) throw up.error;
-            sent += part.size;
+            if (error) throw error;
+            done++;
+            picked = picked.filter((p) => p !== f);
+          } catch (err) {
+            console.error(f.name, err);
+            if (uploaded.length) await db.storage.from('drops').remove(uploaded);   // не оставляем мусор
+            failed.push(`${f.name}: ${err.message || err}`);
           }
-          const { error } = await db.from('drops').insert({
-            kind: 'file', file_path: base, file_name: f.name, file_size: f.size, mime: f.type, device, chunks,
-          });
-          if (error) throw error;
         }
-        form.reset();
         showPicked();
-        toast('Отправлено ✓');
+        if (failed.length) toast(`Отправлено ${done} из ${files.length}. Не вышло: ${failed.join('; ')}`, 6000);
+        else toast(files.length > 1 ? `Отправлено файлов: ${done} ✓` : 'Отправлено ✓');
         await load();
       } catch (err) {
         console.error(err);
@@ -113,6 +143,26 @@ export default {
         setProgress(null, 'Отправить на все устройства');
         btn.disabled = false;
       }
+    });
+
+    // Полная очистка — с подтверждением
+    el.querySelector('#clear-all').addEventListener('click', () => {
+      const all = [...byId.values()];
+      const size = all.reduce((s, d) => s + (d.file_size || 0), 0);
+      confirmSheet({
+        title: 'Очистить MalmDrop?',
+        text: `Будет удалено всё: ${all.length} ${all.length === 1 ? 'элемент' : 'элементов'}${size ? `, ${fmtSize(size)}` : ''} — на всех устройствах. Отменить нельзя.`,
+        ok: 'Да, удалить всё',
+        onOk: async () => {
+          const paths = all.filter((d) => d.kind === 'file').flatMap(partPaths);
+          for (let i = 0; i < paths.length; i += 500) await db.storage.from('drops').remove(paths.slice(i, i + 500));
+          const ids = all.map((d) => d.id);
+          for (let i = 0; i < ids.length; i += 200) await db.from('drops').delete().in('id', ids.slice(i, i + 200));
+          ready.clear();
+          toast('MalmDrop очищен');
+          await load();
+        },
+      });
     });
 
     async function remove(d) {
@@ -137,7 +187,8 @@ export default {
 
       const used = items.reduce((s, d) => s + (d.file_size || 0), 0);
       el.querySelector('#usage').textContent =
-        `Занято ${fmtSize(used)} из ${fmtSize(QUOTA)} · элементы хранятся ${KEEP_DAYS} дней`;
+        `Занято ${fmtSize(used)} из ${fmtSize(QUOTA)} · хранится ${KEEP_DAYS} дней`;
+      el.querySelector('#clear-all').hidden = !items.length;
 
       // Превью для картинок (подписанные ссылки на час, одним запросом)
       const imgs = items.filter((d) => d.kind === 'file' && d.chunks <= 1 && /^image\//.test(d.mime || ''));

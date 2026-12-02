@@ -57,13 +57,13 @@ export async function disablePush() {
   await sub.unsubscribe();
 }
 
-export async function testPush(delay = 0) {
+export async function testPush() {
   const db = await getDb();
   const { data } = await db.auth.getSession();
   const res = await fetch(`${SUPABASE_URL}/functions/v1/malm-tick`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session?.access_token}`, apikey: SUPABASE_ANON_KEY },
-    body: JSON.stringify({ action: 'test', delay }),
+    body: JSON.stringify({ action: 'test' }),
   });
   const j = await res.json();
   if (!res.ok) throw new Error(j.error || res.status);
@@ -96,9 +96,13 @@ export async function renderPushCard(box) {
       if (b.dataset.p === 'off') { await disablePush(); toast('Выключено'); }
       if (b.dataset.p === 'test') { const n = await testPush(); toast(n ? 'Отправлено — сейчас придёт' : 'Нет активных подписок'); }
       if (b.dataset.p === 'watch') {
-        toast('Заблокируй iPhone — уведомление придёт через 10 сек');
-        const n = await testPush(10);
-        if (!n) toast('Нет активных подписок');
+        const db = await getDb();
+        const { error } = await db.from('push_queue').insert({
+          send_at: new Date(Date.now() + 15_000).toISOString(),
+          payload: { title: '⌚ MALM — тест часов', body: 'Если это видно на Apple Watch — всё работает.', tag: 'test-watch', url: './' },
+        });
+        if (error) throw error;
+        toast('Заблокируй iPhone и опусти руку — уведомление придёт через 15–35 сек');
       }
     } catch (err) {
       toast(err.message || String(err));

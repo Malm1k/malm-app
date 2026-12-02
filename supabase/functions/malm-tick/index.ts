@@ -11,7 +11,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3.6.7';
 
-declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 const TZ = 'Europe/Kyiv';
 const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
   auth: { persistSession: false },
@@ -314,6 +313,19 @@ async function tickReminders() {
   return { fired: (due ?? []).length, pushed };
 }
 
+// ---------------------------------------------------------------- очередь отложенных push
+// Приложение кладёт сюда сообщение с временем отправки (например, тест для Apple Watch через 15 с).
+async function pushQueue() {
+  const { data } = await sb.from('push_queue').select('*').lte('send_at', new Date().toISOString()).limit(50);
+  let sent = 0;
+  for (const q of data ?? []) {
+    await sb.from('push_queue').delete().eq('id', q.id);
+    if (Date.now() - new Date(q.send_at).getTime() > 10 * 60_000) continue;   // протухшее — не шлём
+    sent += await pushToUsers([q.user_id], q.payload as Payload);
+  }
+  return sent;
+}
+
 // ---------------------------------------------------------------- утренняя крипто-сводка
 const FG_RU: Record<string, string> = {
   'Extreme Fear': 'крайний страх', 'Fear': 'страх', 'Neutral': 'нейтрально', 'Greed': 'жадность', 'Extreme Greed': 'крайняя жадность',
@@ -468,16 +480,6 @@ Deno.serve(async (req) => {
       if (!user) return json({ error: 'unauthorized' }, 401);
       const body = await req.json().catch(() => ({}));
       if (body.action === 'test') {
-        const delay = Math.min(Math.max(Number(body.delay) || 0, 0), 20);
-        if (delay) {
-          // Отвечаем сразу, а push шлём в фоне — iPhone тем временем можно заблокировать (проверка Apple Watch)
-          const { count } = await sb.from('push_subscriptions').select('id', { count: 'exact', head: true }).eq('user_id', user.id);
-          EdgeRuntime.waitUntil((async () => {
-            await new Promise((r) => setTimeout(r, delay * 1000));
-            await pushToUsers([user.id], { title: '⌚ MALM — тест', body: 'Если это видно на часах — Apple Watch работает.', tag: 'test', url: './' });
-          })());
-          return json({ sent: count ?? 0, scheduled: true });
-        }
         const n = await pushToUsers([user.id], { title: '✅ MALM', body: 'Уведомления работают!', tag: 'test', url: './' });
         return json({ sent: n });
       }
@@ -485,12 +487,13 @@ Deno.serve(async (req) => {
     }
 
     if (!cron || cron !== secrets.cron_secret) return json({ error: 'forbidden' }, 403);
-    const [alerts, reminders, digest] = await Promise.all([
+    const [alerts, reminders, digest, queued] = await Promise.all([
       pollAlerts().catch((e) => `ошибка: ${e.message ?? e}`),
       tickReminders().catch((e) => `ошибка: ${e.message ?? e}`),
       cryptoDigest().catch((e) => `ошибка: ${e.message ?? e}`),
+      pushQueue().catch((e) => `ошибка: ${e.message ?? e}`),
     ]);
-    return json({ alerts, reminders, digest });
+    return json({ alerts, reminders, digest, queued });
   } catch (e) {
     console.error(e);
     return json({ error: String((e as Error).message ?? e) }, 500);

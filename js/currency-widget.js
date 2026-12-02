@@ -1,6 +1,6 @@
 // Виджет курсов на главной: USD и EUR (НБУ + покупка/продажа Monobank).
 // По нажатию открывается панель: курсы всех валют НБУ с поиском и валютный калькулятор.
-import { nbuRates, monoRates, RU_NAMES, FLAGS, fmtRate } from './rates.js';
+import { nbuRates, monoRates, RU_NAMES, fmtRate, flagImg } from './rates.js';
 import { esc } from './ui.js';
 
 const POPULAR = ['USD', 'EUR', 'PLN', 'GBP', 'CHF', 'CZK', 'CAD', 'TRY'];
@@ -18,7 +18,7 @@ export async function renderCurrencyWidget(box) {
   const cell = (cc) => {
     const m = mono?.[cc];
     return `<div class="fx-cell">
-      <div class="fx-cc">${FLAGS[cc]} ${cc}</div>
+      <div class="fx-cc">${flagImg(cc)}${cc}</div>
       <div class="fx-main">${fmtRate(by[cc]?.rate)} <span class="muted small">₴</span></div>
       <div class="muted small">${m ? `${fmtRate(m.buy)} / ${fmtRate(m.sell)}` : 'НБУ'}</div>
     </div>`;
@@ -68,7 +68,7 @@ function openSheet(nbu, mono) {
 
   function opts(sel) {
     const order = ['UAH', ...POPULAR, ...rates.map((r) => r.cc).filter((c) => c !== 'UAH' && !POPULAR.includes(c)).sort()];
-    return order.map((cc) => `<option value="${cc}" ${cc === sel ? 'selected' : ''}>${FLAGS[cc] || ''} ${cc} — ${esc(name(cc))}</option>`).join('');
+    return order.map((cc) => `<option value="${cc}" ${cc === sel ? 'selected' : ''}>${cc} — ${esc(name(cc))}</option>`).join('');
   }
 
   const $ = (s) => sheet.querySelector(s);
@@ -92,7 +92,7 @@ function openSheet(nbu, mono) {
     $('#fx-list').innerHTML = list.length ? list.map((r) => {
       const m = mono?.[r.cc];
       return `<button class="fx-row" data-cc="${r.cc}">
-        <span class="fx-flag">${FLAGS[r.cc] || '💱'}</span>
+        <span class="fx-flag">${flagImg(r.cc)}</span>
         <span class="coin-name"><b>${r.cc}</b><span class="muted small">${esc(name(r.cc))}</span></span>
         <span class="coin-price"><b>${fmtRate(r.rate, r.rate < 1 ? 4 : 2)} ₴</b>${m ? `<span class="muted small">${fmtRate(m.buy)} / ${fmtRate(m.sell)}</span>` : ''}</span>
       </button>`;
