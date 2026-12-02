@@ -5,6 +5,15 @@ import { icon, dot } from '../icons.js';
 import { getDb } from '../db.js';
 import { getUser, renderLogin } from '../auth.js';
 import { esc, toast } from '../ui.js';
+import { fetchTargets, drawTargets, project, TYPE_RU, dirRu, ago, placeRu, labelRu } from '../targets.js';
+
+const projectPt = (t) => project(t.lon, t.lat);
+// «3 БпЛА, 1 ракета»
+function summarize(list) {
+  const by = {};
+  for (const t of list) by[TYPE_RU[t.type] || 'цель'] = (by[TYPE_RU[t.type] || 'цель'] || 0) + (t.count > 1 ? t.count : 1);
+  return Object.entries(by).map(([k, n]) => `${n} ${k}`).join(', ');
+}
 import { VIEWBOX, OBLASTS, RAIONS } from '../data/ukraine-map.js';
 import { ruPlace, OBLAST_RU } from '../i18n-ua.js';
 import { renderPushCard } from '../push.js';
@@ -68,21 +77,29 @@ export default {
       <div class="card map-card">
         <div class="map-head">
           <h2>Карта тревог</h2>
-          <span class="badge" id="upd">—</span>
+          <span class="map-tools">
+            <button class="chip t-toggle ${ui.targets === false ? '' : 'on'}" id="t-toggle" title="Дроны, ракеты, КАБы на карте">Цели <b id="t-count"></b></button>
+            <span class="badge" id="upd">—</span>
+          </span>
         </div>
         <svg class="ua-map" viewBox="${VIEWBOX}" role="img" aria-label="Карта тревог Украины">
           <g class="l-base">${RAIONS.map((r) => `<path data-k="${esc(r.k)}" d="${r.d}"/>`).join('')}</g>
           <g class="l-obl"></g>
           <g class="l-raion"></g>
           <g class="l-hrom"></g>
-          <g class="l-border">${OBLASTS.map((o) => `<path d="${o.d}"/>`).join('')}</g>
+          <g class="l-border">${OBLASTS.map((o) => `<path data-u="${o.uid}" d="${o.d}"/>`).join('')}</g>
+          <g class="l-targets" ${ui.targets === false ? 'display="none"' : ''}></g>
         </svg>
         <div class="map-info small" id="map-info"><span class="muted">Нажми на район — покажу статус</span></div>
         <div class="legend">
           <span><i class="lg red"></i>Красная (ракеты, авиация)</span>
           <span><i class="lg yellow"></i>Жёлтая (дроны)</span>
           <span><i class="lg none"></i>Нет тревоги</span>
+          <span><i class="lg tg drone"></i>Дроны</span>
+          <span><i class="lg tg missile"></i>Ракеты</span>
+          <span><i class="lg tg kab"></i>КАБы</span>
         </div>
+        <div id="targets-box"></div>
       </div>
       </div><div class="col">
 
@@ -142,6 +159,8 @@ export default {
 
     // Нажатие на карту — что здесь сейчас
     svg.addEventListener('click', async (e) => {
+      const tg = e.target.closest('[data-t]');
+      if (tg) return showTarget(tg.dataset.t);
       const p = e.target.closest('path[data-k]');
       if (!p) return;
       const info = el.querySelector('#map-info');
@@ -165,6 +184,67 @@ export default {
         lvl ? `<span class="lvl-${lvl}">${dot(lvl)}${lvl === 'red' ? 'красная тревога' : 'жёлтая тревога'}</span>` : `${dot('ok')}нет тревоги`}${
         inside ? ` · тревога в ${inside} ${plural(inside, 'громаде', 'громадах', 'громадах')}` : ''}`;
     });
+
+    // ---------------- цели (NEPTUN) ----------------
+    let targets = [];
+    let targetsErr = null;
+    const tLayer = svg.querySelector('.l-targets');
+    function showTarget(id) {
+      const t = targets.find((x) => x.id === id);
+      if (!t) return;
+      el.querySelector('#map-info').innerHTML = `<b>${esc(labelRu(t))}</b>${t.heading != null ? ` · ${dirRu(t.heading)}` : ''} · <span class="muted">${esc(placeRu(t))}</span>
+        <div class="muted small">${esc(t.explanationShort || '')} · ${ago(t.updatedAt || t.confirmedAt)}${t.uncertaintyKm ? ` · точность ±${t.uncertaintyKm} км` : ''}</div>`;
+    }
+    function drawTargetList() {
+      const box = el.querySelector('#targets-box');
+      el.querySelector('#t-count').textContent = targets.length ? targets.length : '';
+      if (ui.targets === false) { box.innerHTML = ''; return; }
+      const head = `<div class="t-head small"><b>В воздухе</b><a href="https://neptun.in.ua/" target="_blank" rel="noopener" class="muted">Дані: Карта повітряних тривог — NEPTUN</a></div>`;
+      if (targetsErr && !targets.length) { box.innerHTML = `${head}<p class="small muted">Цели недоступны: ${esc(targetsErr)}</p>`; return; }
+      box.innerHTML = head + (targets.length ? `<div class="t-list">${targets.slice(0, ui.tAll ? 99 : 6).map((t) => `
+          <button class="t-row" data-tid="${esc(t.id)}">
+            <i class="lg tg ${({ uav: 'drone', fpv: 'drone', recon: 'drone', kab: 'kab' })[t.type] || (/missile|ballistic|mig31k/.test(t.type) ? 'missile' : 'other')}"></i>
+            <span class="t-txt"><span><b>${esc(labelRu(t))}</b>${t.heading != null ? ` <span class="muted">${dirRu(t.heading)}</span>` : ''}</span>
+              <span class="muted small">${esc(placeRu(t)) || '—'}${t.areaOnly ? ' (только область)' : ''} · ${ago(t.updatedAt || t.confirmedAt)}</span></span>
+          </button>`).join('')}</div>
+          ${targets.length > 6 ? `<button class="link-btn sm" id="t-more">${ui.tAll ? 'Свернуть' : `Показать все (${targets.length})`}</button>` : ''}`
+        : '<p class="small muted">Сейчас целей не видно.</p>')
+        + '<p class="small muted t-note">Неофициальные данные мониторинговых каналов, возможна задержка и неточность. В укрытие — по сирене.</p>';
+    }
+    el.querySelector('#targets-box').addEventListener('click', (e) => {
+      if (e.target.closest('#t-more')) { ui.tAll = !ui.tAll; saveUi(); return drawTargetList(); }
+      const row = e.target.closest('[data-tid]');
+      if (row) { showTarget(row.dataset.tid); el.querySelector('.map-card').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    });
+    el.querySelector('#t-toggle').addEventListener('click', (e) => {
+      ui.targets = ui.targets === false;
+      saveUi();
+      e.currentTarget.classList.toggle('on', ui.targets !== false);
+      tLayer.style.display = ui.targets === false ? 'none' : '';
+      tLayer.removeAttribute('display');
+      drawTargetList();
+      if (ui.targets !== false) loadTargets();
+    });
+    async function loadTargets() {
+      if (ui.targets === false) return;
+      try { targets = await fetchTargets(); targetsErr = null; } catch (e) { targetsErr = e.message || String(e); }
+      const px = 1000 / (svg.clientWidth || 600);
+      drawTargets(tLayer, targets, px);
+      drawTargetList();
+      drawStatus();
+    }
+    // Цели внутри моего места: проверка «точка в фигуре» по контуру района/области на карте
+    function targetsIn(l) {
+      if (!targets.length) return [];
+      const path = svg.querySelector(`.l-border path[data-u="${CSS.escape(l.location_uid)}"]`)
+        || svg.querySelector(`.l-base path[data-k="${CSS.escape(l.location_uid)}"]`);
+      if (!path?.isPointInFill) return [];
+      return targets.filter((t) => {
+        if (t.areaOnly || !t.lat) return false;
+        const [x, y] = projectPt(t);
+        try { return path.isPointInFill(new DOMPoint(x, y)); } catch { return false; }
+      });
+    }
 
     // ---------------- «Сейчас»: свёрнутая сводка по областям ----------------
     function drawNow() {
@@ -242,7 +322,7 @@ export default {
       if (!b) return;
       const age = polledAt ? (Date.now() - new Date(polledAt)) / 1000 : null;
       b.classList.toggle('stale', age != null && age > 180);
-      b.textContent = age == null ? `загружено ${hhmm(new Date(loadedAt).toISOString())}`
+      b.textContent = age == null ? hhmm(new Date(loadedAt).toISOString())
         : age < 60 ? 'в прямом эфире' : age > 180 ? `данные от ${hhmm(polledAt)} — сервер не отвечает` : `обновлено ${Math.round(age / 60)} мин назад`;
     }
 
@@ -256,12 +336,14 @@ export default {
     function drawStatus() {
       const box = el.querySelector('#my-status');
       if (!box || !mine.length) { if (box) box.innerHTML = ''; return; }
-      const act = mine.map((l) => ({ l, a: myActive(l) })).filter((x) => x.a)
+      const act = mine.map((l) => ({ l, a: myActive(l), near: targetsIn(l) })).filter((x) => x.a)
         .sort((x, y) => RANK[y.a.level] - RANK[x.a.level]);
+      const nearTxt = (near) => near.length ? `<span class="small ms-near">рядом: ${esc(summarize(near))}</span>` : '';
       box.innerHTML = act.length ? `<div class="card my-status ${act.some((x) => x.a.level === 'red') ? 'red' : 'yellow'}">
-          ${act.map(({ l, a }) => `<div class="ms-row">
+          ${act.map(({ l, a, near }) => `<div class="ms-row">
             <span class="ms-name">${dot(a.level)}<b>${esc(placeLabel(l))}</b>
-              <span class="muted small">${a.level === 'red' ? 'красная' : 'жёлтая'} тревога с ${hhmm(a.since)}${a.threats.length ? ' · ' + a.threats.map((t) => THREAT_RU[t]).filter(Boolean).join(', ') : ''}</span></span>
+              <span class="muted small">${a.level === 'red' ? 'красная' : 'жёлтая'} тревога с ${hhmm(a.since)}${a.threats.length ? ' · ' + a.threats.map((t) => THREAT_RU[t]).filter(Boolean).join(', ') : ''}</span>
+              ${nearTxt(near)}</span>
             <span class="ms-dur">${dur(a.since)}</span></div>`).join('')}
         </div>`
         : `<div class="card my-status ok"><div class="ms-row"><span class="ms-name">${dot('ok')}<b>В твоих зонах тревоги нет</b>
@@ -418,7 +500,12 @@ export default {
     // Realtime на телефоне засыпает в фоне — поэтому ещё и опрос каждые 20 сек, и сразу при возврате в приложение.
     // Длительности пересчитываются каждые 15 сек без запросов к серверу.
     const alive = () => document.body.contains(svg);
-    const refresh = () => { if (alive() && !document.hidden) loadState().then(drawMine); };
+    const refresh = () => { if (alive() && !document.hidden) { loadState().then(drawMine); loadTargets(); } };
+    loadTargets();
+    const tpoll = setInterval(() => (alive() ? (!document.hidden && loadTargets()) : clearInterval(tpoll)), 10000);
+    // Размер значков целей зависит от ширины карты на экране
+    let rz;
+    window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => alive() && drawTargets(tLayer, targets, 1000 / (svg.clientWidth || 600)), 200); });
     const poll = setInterval(() => (alive() ? refresh() : clearInterval(poll)), 20000);
     const tick = setInterval(() => {
       if (!alive()) return clearInterval(tick);

@@ -769,3 +769,41 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; gap:
 .my-status.red .ms-dur { color: #ff6b7d; }
 .my-status.yellow .ms-dur { color: #ffcf33; }
 #upd.stale { color: #ffcf33; }
+
+/* ---------- Цели на карте (NEPTUN) ---------- */
+.map-tools { display: inline-flex; align-items: center; gap: 8px; }
+.t-toggle { padding: 5px 11px; font-size: 13px; min-height: 0; }
+.t-toggle b { color: var(--accent-2); }
+.t-toggle.on b { color: #fff; opacity: .85; }
+.map-head { gap: 8px; flex-wrap: wrap; }
+.map-head h2 { white-space: nowrap; margin: 0; }
+.ua-map .t { cursor: pointer; --c: #ff8a00; }
+.ua-map .t.missile { --c: #ff2d55; }
+.ua-map .t.kab { --c: #c86bff; }
+.ua-map .t.other { --c: #e0e0e0; }
+.ua-map .t.stale { opacity: .45; }
+.ua-map .t-unc { fill: var(--c); fill-opacity: .1; stroke: var(--c); stroke-opacity: .35; stroke-dasharray: 3 3; stroke-width: .8; pointer-events: none; }
+.ua-map .t-trail { fill: none; stroke: var(--c); stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.ua-map .t-dot { fill: var(--c); stroke: #fff; }
+.ua-map .t-arrow { fill: var(--c); stroke: #120608; stroke-linejoin: round; }
+.ua-map .t-halo { fill: #120608; pointer-events: none; }
+.ua-map .t-trail-bg { fill: none; stroke: #120608; stroke-opacity: .7; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.ua-map .t-n { fill: #111; font-weight: 800; text-anchor: middle; font-family: -apple-system, system-ui, sans-serif; pointer-events: none; }
+.ua-map .t-hit { fill: transparent; }
+.ua-map .t-pulse { fill: var(--c); opacity: .5; transform-box: fill-box; transform-origin: center; animation: tpulse 1.8s ease-out infinite; pointer-events: none; }
+.ua-map .t.stale .t-pulse { display: none; }
+@keyframes tpulse { from { transform: scale(1); opacity: .55; } to { transform: scale(3); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ua-map .t-pulse { animation: none; display: none; } }
+.lg.tg { border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 1.5px #120608; }
+.lg.tg.drone { background: #ff8a00; } .lg.tg.missile { background: #ff2d55; } .lg.tg.kab { background: #c86bff; } .lg.tg.other { background: #e0e0e0; }
+.t-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 16px 0 6px; }
+.t-head a { font-size: 11px; text-decoration: underline; text-underline-offset: 2px; }
+.t-list { display: flex; flex-direction: column; }
+.t-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 8px 4px; min-height: 0;
+  background: none; border: 0; border-top: 1px solid var(--glass-border); box-shadow: none; border-radius: 0; color: var(--text); font-weight: 500;
+}
+.t-row .lg { width: 10px; height: 10px; display: inline-block; flex: none; }
+.t-txt { display: flex; flex-direction: column; min-width: 0; }
+.t-note { margin-top: 8px; }
+.ms-near { color: #ff9f1a; flex-basis: 100%; }
