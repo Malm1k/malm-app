@@ -576,3 +576,8 @@ input[type="datetime-local"] { min-height: 46px; }
 .chip.lv { padding: 6px 9px; opacity: .45; background: var(--glass-bg); }
 .chip.lv.on { opacity: 1; background: var(--glass-bg-strong); border-color: var(--glass-hl); }
 .loc-results { max-height: 340px; overflow-y: auto; margin-top: 6px; }
+
+.link-btn {
+  align-self: flex-start; background: transparent; border: 0; box-shadow: none; padding: 4px 0;
+  color: var(--accent); font-weight: 600; font-size: 14px; backdrop-filter: none; -webkit-backdrop-filter: none;
+}

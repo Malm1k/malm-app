@@ -27,6 +27,7 @@ export function renderLogin(el, onDone, title = 'Вход в MALM') {
           <button type="submit">Войти</button>
           <button type="button" class="secondary" id="signup">Создать аккаунт</button>
         </div>
+        <button type="button" class="link-btn" id="forgot">Забыли пароль?</button>
       </form>
     </div>`;
 
@@ -51,5 +52,65 @@ export function renderLogin(el, onDone, title = 'Вход в MALM') {
     if (error) return toast(error.message);
     if (data.session) return onDone();
     toast('Готово! Подтверди почту по ссылке из письма и войди');
+  });
+
+  el.querySelector('#forgot').addEventListener('click', async () => {
+    const email = form.email.value.trim();
+    if (!email || !form.email.checkValidity()) {
+      form.email.focus();
+      return toast('Впиши почту, на которую зарегистрирован аккаунт');
+    }
+    const db = await getDb();
+    const { error } = await db.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+    if (error) return toast(error.message.includes('rate') ? 'Слишком много писем — попробуй через час' : error.message);
+    toast('Письмо отправлено — открой ссылку из него');
+  });
+}
+
+// Возврат по ссылке из письма (подтверждение почты или сброс пароля).
+// Supabase кладёт токены в адрес после «#», клиент сам их считывает при запуске.
+export async function handleAuthRedirect() {
+  const hash = location.hash;
+  const pkce = new URLSearchParams(location.search).has('code');   // на случай PKCE-ссылок (?code=…)
+  if (!pkce && !/access_token=|error_description=|type=recovery/.test(hash)) return;
+  const params = new URLSearchParams(hash.replace(/^#\/?/, ''));
+  const db = await getDb();
+  await db.auth.getSession();   // дождаться, пока клиент разберёт токены из адреса
+  history.replaceState(null, '', location.pathname + '#/home');
+  if (pkce) { toast('Вход по ссылке выполнен'); return; }
+  if (params.get('error_description')) {
+    toast('Ссылка устарела или уже использована — запроси новую');
+    return;
+  }
+  if (params.get('type') === 'recovery') openNewPassword();
+  else if (params.get('type') === 'signup') toast('Почта подтверждена ✓');
+}
+
+function openNewPassword() {
+  const wrap = document.createElement('div');
+  wrap.className = 'sheet-backdrop';
+  wrap.innerHTML = `
+    <div class="sheet glass" role="dialog" aria-label="Новый пароль">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head"><h2>Новый пароль</h2></div>
+      <form class="stack" id="np-form">
+        <input type="password" name="p1" placeholder="Новый пароль (мин. 6 символов)" minlength="6" autocomplete="new-password" required>
+        <input type="password" name="p2" placeholder="Повтори пароль" minlength="6" autocomplete="new-password" required>
+        <button type="submit">Сохранить пароль</button>
+      </form>
+    </div>`;
+  document.body.appendChild(wrap);
+  requestAnimationFrame(() => wrap.classList.add('open'));
+  const f = wrap.querySelector('#np-form');
+  f.p1.focus();
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (f.p1.value !== f.p2.value) return toast('Пароли не совпадают');
+    const db = await getDb();
+    const { error } = await db.auth.updateUser({ password: f.p1.value });
+    if (error) return toast(error.message);
+    toast('Пароль изменён ✓');
+    wrap.classList.remove('open');
+    setTimeout(() => { wrap.remove(); location.reload(); }, 300);
   });
 }
