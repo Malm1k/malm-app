@@ -1,14 +1,42 @@
-// Вкладка «Война»: карта тревог по областям (жёлтый/красный уровень), список активных тревог,
-// выбор мест для push-уведомлений, ссылки на карты дронов.
-// Данные о тревогах пишет серверная функция Supabase (опрашивает alerts.in.ua) в таблицу alert_state.
-// Клиент НИКОГДА не обращается к alerts.in.ua напрямую — токен хранится только на сервере.
+// Вкладка «Война»: карта тревог (области → районы → громады; Киев отдельно), сводка активных тревог
+// (свёрнута, раскрывается по областям), выбор мест для push с уровнями (🟡/🔴), ссылки на карты дронов.
+// Данные пишет серверная функция malm-tick в alert_state (key, level, threats). Клиент не ходит в alerts.in.ua.
 import { getDb } from '../db.js';
 import { getUser, renderLogin } from '../auth.js';
 import { esc, timeAgo, toast } from '../ui.js';
-import { VIEWBOX, REGIONS, CITIES } from '../data/ukraine-map.js';
+import { VIEWBOX, OBLASTS, RAIONS } from '../data/ukraine-map.js';
+import { ruPlace, OBLAST_RU } from '../i18n-ua.js';
 import { renderPushCard } from '../push.js';
 
 let channel = null;
+let hromadaData = null;   // ленивый слой громад (js/data/hromadas.json)
+
+const OBL_BY_UID = Object.fromEntries(OBLASTS.map((o) => [String(o.uid), o]));
+const RAION_BY_KEY = Object.fromEntries(RAIONS.map((r) => [r.k, r]));
+const THREAT_RU = {
+  ballistic_missiles: '🚀 баллистика', mig31k_departure: '✈️ МиГ-31К', cruise_missiles: '🚀 крылатые ракеты',
+  unspecified_missiles: '🚀 ракеты', strategic_aircraft_activity: '✈️ стратег. авиация', tactic_aircraft_activity: '✈️ такт. авиация',
+  guided_aerial_bombs: '💣 КАБы', drones: '🛩 дроны', air_defense: '🛡 ПВО',
+};
+const DANGER = new Set(['ballistic_missiles', 'mig31k_departure', 'cruise_missiles', 'unspecified_missiles']);
+const RANK = { yellow: 1, red: 2 };
+
+const oblName = (uid) => OBL_BY_UID[String(uid)]?.ru || String(uid);
+const maxLevel = (arr) => arr.filter(Boolean).reduce((m, s) => (!m || RANK[s.level] > RANK[m] ? s.level : m), null);
+const plural = (n, a, b, c) => (n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c);
+const ui = (() => { try { return JSON.parse(localStorage.getItem('malm.war') || '{}'); } catch { return {}; } })();
+const saveUi = () => { try { localStorage.setItem('malm.war', JSON.stringify(ui)); } catch { /* приватный режим */ } };
+
+function loadHromadas() {
+  if (!hromadaData) {
+    hromadaData = fetch('./js/data/hromadas.json').then((r) => r.json()).then((list) => {
+      const byKey = {};
+      for (const h of list) byKey[h.k] = h;
+      return { list, byKey };
+    });
+  }
+  return hromadaData;
+}
 
 export default {
   id: 'war',
@@ -26,108 +54,284 @@ export default {
           <span class="badge" id="upd">—</span>
         </div>
         <svg class="ua-map" viewBox="${VIEWBOX}" role="img" aria-label="Карта тревог Украины">
-          ${REGIONS.map((r) => `<path data-uid="${r.uid}" d="${r.d}"><title>${esc(r.name)}</title></path>`).join('')}
-          ${CITIES.map((c) => `<circle data-uid="${c.uid}" cx="${c.cx}" cy="${c.cy}" r="9"><title>${esc(c.name)}</title></circle>`).join('')}
+          <g class="l-base">${RAIONS.map((r) => `<path data-k="${esc(r.k)}" d="${r.d}"/>`).join('')}</g>
+          <g class="l-obl"></g>
+          <g class="l-raion"></g>
+          <g class="l-hrom"></g>
+          <g class="l-border">${OBLASTS.map((o) => `<path d="${o.d}"/>`).join('')}</g>
         </svg>
+        <div class="map-info small" id="map-info"><span class="muted">Нажми на район — покажу статус</span></div>
         <div class="legend">
-          <span><i class="lg red"></i>Красная</span>
+          <span><i class="lg red"></i>Красная (ракеты, авиация)</span>
           <span><i class="lg yellow"></i>Жёлтая (дроны)</span>
-          <span><i class="lg partial"></i>Часть громад</span>
           <span><i class="lg none"></i>Нет тревоги</span>
         </div>
       </div>
 
+      <div class="card" id="now-card"></div>
+
       <div class="card">
-        <h2>Сейчас</h2>
-        <div id="active"><p>Загрузка…</p></div>
+        <h2>Мои уведомления</h2>
+        <p class="small muted">Push при начале тревоги, смене уровня, особо опасной угрозе (баллистика, ракеты, МиГ-31К) и отбое.
+          🟡 — жёлтая тревога, 🔴 — красная и особо опасные угрозы.</p>
+        <div id="my-locs" class="my-locs"></div>
+        <button class="secondary sm" id="add-loc" style="margin-top:10px">＋ Добавить место</button>
+        <div id="loc-search" hidden style="margin-top:12px">
+          <input type="search" id="loc-q" placeholder="Область, район, громада…" autocomplete="off">
+          <div id="loc-results" class="loc-results"></div>
+          <p class="small muted">Для области — тревога по всей области. Для района/громады — ещё и тревога всей области.</p>
+        </div>
+        <div id="push" style="margin-top:14px"></div>
       </div>
 
       <div class="card">
         <h2>Карты дронов и ракет</h2>
-        <p>Приблизительный рух целей — внешние сервисы. Это не официальное оповещение: в укрытие — по сирене.</p>
+        <p>Приблизительное движение целей — внешние сервисы. Это не официальное оповещение: в укрытие — по сирене.</p>
         <div class="btn-row" style="margin-top:14px">
           <a class="btn" href="https://map.war-monitor.org" target="_blank" rel="noopener">Карта monitor</a>
           <a class="btn secondary" href="https://alerts.in.ua" target="_blank" rel="noopener">alerts.in.ua</a>
         </div>
-      </div>
-
-      <div class="card">
-        <h2>Уведомления</h2>
-        <p>Выбери области — придёт push при начале тревоги (🟡/🔴) и при отбое 🟢.</p>
-        <div id="locs" class="loc-list"></div>
-        <div id="push" style="margin-top:14px"></div>
       </div>`;
 
     const svg = el.querySelector('.ua-map');
-    const activeEl = el.querySelector('#active');
-    const upd = el.querySelector('#upd');
-    const names = Object.fromEntries([...REGIONS, ...CITIES].map((r) => [String(r.uid), r.name]));
+    const nowCard = el.querySelector('#now-card');
+    let state = [];          // строки alert_state с активной тревогой
+    let byKey = {};          // key → строка
+
+    // ---------------- карта ----------------
+    async function drawMap() {
+      const pick = (t) => state.filter((s) => s.location_type === t);
+      svg.querySelector('.l-obl').innerHTML = pick('oblast').map((s) => {
+        const o = OBL_BY_UID[s.location_uid];
+        return o ? `<path class="${s.level}" data-k="${esc(s.key || s.location_uid)}" d="${o.d}"/>` : '';
+      }).join('');
+      svg.querySelector('.l-raion').innerHTML = pick('raion').map((s) => {
+        const r = RAION_BY_KEY[s.key];
+        return r ? `<path class="${s.level}" data-k="${esc(s.key)}" d="${r.d}"/>` : '';
+      }).join('');
+      const hro = pick('hromada');
+      if (hro.length) {
+        const H = await loadHromadas();
+        svg.querySelector('.l-hrom').innerHTML = hro.map((s) => {
+          const h = H.byKey[s.key];
+          return h ? `<path class="${s.level}" data-k="${esc(s.key)}" d="${h.d}"/>` : '';
+        }).join('');
+      } else {
+        svg.querySelector('.l-hrom').innerHTML = '';
+      }
+    }
+
+    // Нажатие на карту — что здесь сейчас
+    svg.addEventListener('click', async (e) => {
+      const p = e.target.closest('path[data-k]');
+      if (!p) return;
+      const info = el.querySelector('#map-info');
+      const k = p.dataset.k;
+      const isH = k.endsWith('громада');
+      const H = isH ? await loadHromadas() : null;
+      const raionKey = isH ? H.byKey[k]?.r : RAION_BY_KEY[k] ? k : null;
+      const oblUid = k.includes('|') ? k.split('|')[0] : k;
+      let name;
+      if (isH) name = ruPlace(k.split('|')[1]);
+      else if (RAION_BY_KEY[k]?.ru && k.includes('|')) name = RAION_BY_KEY[k].ru;
+      else name = oblName(oblUid);
+      const lvl = maxLevel([byKey[k], raionKey && byKey[raionKey], byKey[oblUid]]);
+      let inside = 0;
+      if (!lvl && raionKey && !isH) {
+        const Hh = await loadHromadas();
+        inside = state.filter((s) => s.location_type === 'hromada' && Hh.byKey[s.key]?.r === raionKey).length;
+      }
+      const where = k.includes('|') ? ` · <span class="muted">${esc(oblName(oblUid))}</span>` : '';
+      info.innerHTML = `<b>${esc(name)}</b>${where} — ${
+        lvl ? `<span class="lvl-${lvl}">${lvl === 'red' ? '🔴 красная тревога' : '🟡 жёлтая тревога'}</span>` : '🟢 нет тревоги'}${
+        inside ? ` · тревога в ${inside} ${plural(inside, 'громаде', 'громадах', 'громадах')}` : ''}`;
+    });
+
+    // ---------------- «Сейчас»: свёрнутая сводка по областям ----------------
+    function drawNow() {
+      const groups = {};
+      for (const s of state) {
+        const o = s.location_type === 'oblast' ? s.location_uid : s.oblast_uid;
+        if (!o) continue;
+        groups[o] ||= { uid: o, whole: null, parts: [] };
+        if (s.location_type === 'oblast') groups[o].whole = s;
+        else if (s.location_type !== 'city') groups[o].parts.push(s);   // города дублируют свои громады
+      }
+      const list = Object.values(groups).map((g) => {
+        const all = [g.whole, ...g.parts].filter(Boolean);
+        return { ...g, level: maxLevel(all), threats: new Set(all.flatMap((s) => s.threats || [])),
+          since: all.reduce((m, s) => (!m || s.changed_at < m ? s.changed_at : m), null) };
+      }).filter((g) => g.level)
+        .sort((a, b) => RANK[b.level] - RANK[a.level] || Number(!!b.whole) - Number(!!a.whole) || oblName(a.uid).localeCompare(oblName(b.uid), 'ru'));
+
+      const reds = list.filter((g) => g.level === 'red').length;
+      const yellows = list.length - reds;
+      const danger = [...new Set(list.flatMap((g) => [...g.threats]))].filter((t) => DANGER.has(t));
+      const open = !!ui.nowOpen;
+      const summary = list.length
+        ? [reds && `🔴 ${reds} ${plural(reds, 'область', 'области', 'областей')}`, yellows && `🟡 ${yellows} ${plural(yellows, 'область', 'области', 'областей')}`].filter(Boolean).join(' · ')
+        : '🟢 Тревог нет';
+
+      nowCard.innerHTML = `
+        <button class="fold-head" id="now-toggle" aria-expanded="${open}">
+          <span><b class="fold-title">Сейчас</b>
+            <span class="small muted">${summary}</span>
+            ${danger.length ? `<span class="small down"><b>⚠️ ${danger.map((t) => THREAT_RU[t]).join(', ')}</b></span>` : ''}</span>
+          <span class="chev ${open ? 'open' : ''}">›</span>
+        </button>
+        ${open ? `<div class="now-list">${list.length ? list.map((g) => {
+          const o = !!ui['o' + g.uid];
+          return `<div class="now-obl">
+            <button class="now-row" data-toggle="${g.uid}" aria-expanded="${o}">
+              <span class="now-name">${esc(oblName(g.uid))}
+                <span class="muted small">${g.whole ? 'вся область' : `${g.parts.length} ${plural(g.parts.length, 'район/громада', 'района/громады', 'районов/громад')}`} · ${timeAgo(g.since)}</span></span>
+              <span class="badge lvl-${g.level}">${g.level === 'red' ? '🔴 красная' : '🟡 жёлтая'}</span>
+              ${g.parts.length || g.threats.size ? `<span class="chev sm ${o ? 'open' : ''}">›</span>` : '<span></span>'}
+            </button>
+            ${o && (g.parts.length || g.threats.size) ? `<div class="now-sub">
+              ${g.threats.size ? `<div class="small" style="margin:2px 0 6px">${[...g.threats].map((t) => THREAT_RU[t]).filter(Boolean).join(' · ')}</div>` : ''}
+              ${g.parts.sort((a, b) => RANK[b.level] - RANK[a.level] || ruPlace(a.title).localeCompare(ruPlace(b.title), 'ru'))
+                .map((s) => `<div class="row small"><span>${esc(ruPlace(s.title))}</span><span>${s.level === 'red' ? '🔴' : '🟡'}</span></div>`).join('')}
+            </div>` : ''}
+          </div>`;
+        }).join('') : '<p>🟢 Активных тревог нет</p>'}</div>` : ''}`;
+    }
+
+    nowCard.addEventListener('click', (e) => {
+      if (e.target.closest('#now-toggle')) { ui.nowOpen = !ui.nowOpen; saveUi(); return drawNow(); }
+      const t = e.target.closest('[data-toggle]');
+      if (t) { ui['o' + t.dataset.toggle] = !ui['o' + t.dataset.toggle]; saveUi(); drawNow(); }
+    });
 
     async function loadState() {
       const { data, error } = await db.from('alert_state').select('*');
-      if (error) { activeEl.innerHTML = `<p>${esc(error.message)}</p>`; return; }
-
-      // Уровень для каждой области: явная тревога по области, иначе «частичная», если есть тревоги внутри
-      const oblast = {};
-      for (const s of data) {
-        if (!s.level) continue;
-        if (s.location_type === 'oblast' || (s.location_type === 'city' && !s.oblast_uid)) {
-          oblast[s.location_uid] = s.level;
-        } else if (s.oblast_uid && !oblast[s.oblast_uid]) {
-          oblast[s.oblast_uid] = 'partial';
-        }
-      }
-      svg.querySelectorAll('[data-uid]').forEach((n) => {
-        n.setAttribute('class', oblast[n.dataset.uid] || 'none');
-      });
-
-      const rank = { red: 0, yellow: 1 };
-      const active = data.filter((s) => s.level).sort((a, b) => rank[a.level] - rank[b.level]);
-      if (!data.length) {
-        activeEl.innerHTML = `<p>Данных пока нет — серверная часть тревог включится после получения токена alerts.in.ua.</p>`;
-        upd.textContent = 'нет данных';
-        return;
-      }
-      const last = data.reduce((m, s) => (s.changed_at > m ? s.changed_at : m), data[0].changed_at);
-      upd.textContent = `обновлено ${timeAgo(last)}`;
-      activeEl.innerHTML = active.length
-        ? active.map((s) => `<div class="row"><span>${esc(s.title || names[s.location_uid] || s.location_uid)}</span>
-            <span class="badge lvl-${s.level}">${s.level === 'red' ? '🔴 Красная' : '🟡 Жёлтая'} · ${timeAgo(s.changed_at)}</span></div>`).join('')
-        : `<p>🟢 Активных тревог нет</p>`;
+      if (error) { nowCard.innerHTML = `<p>${esc(error.message)}</p>`; return; }
+      state = data.filter((s) => s.level);
+      byKey = Object.fromEntries(state.map((s) => [s.key || s.location_uid, s]));
+      const last = data.reduce((m, s) => (s.changed_at > m ? s.changed_at : m), data[0]?.changed_at || '');
+      el.querySelector('#upd').textContent = data.length ? `обновлено ${timeAgo(last)}` : 'нет данных';
+      drawNow();
+      drawMap();
     }
 
-    async function loadLocs() {
-      const { data } = await db.from('alert_locations').select('*');
-      const chosen = Object.fromEntries((data || []).map((l) => [l.location_uid, l]));
-      const all = [...CITIES.filter((c) => c.uid === 31), ...REGIONS].sort((a, b) =>
-        a.uid === 31 ? -1 : b.uid === 31 ? 1 : a.name.localeCompare(b.name, 'uk'));
-      el.querySelector('#locs').innerHTML = all.map((r) => {
-        const c = chosen[String(r.uid)];
-        return `<label class="loc ${c ? 'on' : ''}">
-          <input type="checkbox" data-uid="${r.uid}" data-title="${esc(r.name)}" ${c ? 'checked' : ''}>
-          <span>${esc(r.name)}</span></label>`;
-      }).join('');
+    // ---------------- мои места ----------------
+    let mine = [];
+    async function loadMine() {
+      const { data } = await db.from('alert_locations').select('*').order('created_at');
+      mine = data || [];
+      drawMine();
     }
+    function placeLabel(l) {
+      if (OBL_BY_UID[l.location_uid]) return oblName(l.location_uid);
+      const r = RAION_BY_KEY[l.location_uid];
+      if (r?.ru) return r.ru;
+      return ruPlace(l.title);
+    }
+    function drawMine() {
+      const box = el.querySelector('#my-locs');
+      box.innerHTML = mine.length ? mine.map((l) => {
+        const lvl = maxLevel([byKey[l.location_uid], ...(l.parents || []).map((p) => byKey[p])]);
+        const obl = l.parents?.length ? oblName(l.parents[l.parents.length - 1]) : '';
+        return `<div class="my-loc" data-id="${l.id}">
+          <span class="my-name">${lvl ? (lvl === 'red' ? '🔴 ' : '🟡 ') : ''}${esc(placeLabel(l))}${obl ? `<span class="muted small">${esc(obl)}</span>` : ''}</span>
+          <span class="btn-row nowrap">
+            <button class="chip lv ${l.notify_yellow ? 'on' : ''}" data-lv="notify_yellow" aria-label="Жёлтая тревога">🟡</button>
+            <button class="chip lv ${l.notify_red ? 'on' : ''}" data-lv="notify_red" aria-label="Красная тревога">🔴</button>
+            <button class="icon-btn" data-del aria-label="Убрать">✕</button>
+          </span>
+        </div>`;
+      }).join('') : '<p class="small muted">Пока ничего не выбрано.</p>';
+    }
+    el.querySelector('#my-locs').addEventListener('click', async (e) => {
+      const row = e.target.closest('.my-loc');
+      if (!row) return;
+      const l = mine.find((x) => x.id === row.dataset.id);
+      if (e.target.closest('[data-del]')) {
+        await db.from('alert_locations').delete().eq('id', l.id);
+        toast('Убрано');
+        return loadMine();
+      }
+      const lv = e.target.closest('[data-lv]')?.dataset.lv;
+      if (lv) {
+        l[lv] = !l[lv];
+        drawMine();
+        const { error } = await db.from('alert_locations').update({ [lv]: l[lv] }).eq('id', l.id);
+        if (error) toast(error.message);
+        else toast(`${lv === 'notify_red' ? '🔴 Красные' : '🟡 Жёлтые'}: ${l[lv] ? 'включены' : 'выключены'}`);
+      }
+    });
 
-    el.querySelector('#locs').addEventListener('change', async (e) => {
-      const cb = e.target;
-      if (!cb.matches('input[type=checkbox]')) return;
-      cb.closest('.loc').classList.toggle('on', cb.checked);
-      const res = cb.checked
-        ? await db.from('alert_locations').upsert({ location_uid: cb.dataset.uid, title: cb.dataset.title }, { onConflict: 'user_id,location_uid' })
-        : await db.from('alert_locations').delete().eq('location_uid', cb.dataset.uid);
-      if (res.error) toast(res.error.message);
-      else toast(cb.checked ? `Уведомления: ${cb.dataset.title}` : 'Убрано');
+    // Поиск мест: области, Киев, районы, громады
+    let index = null;
+    async function buildIndex() {
+      if (index) return index;
+      const H = await loadHromadas();
+      const ukOf = Object.fromEntries(Object.entries(OBLAST_RU).map(([uk, ru]) => [ru, uk]));
+      const items = [];
+      for (const o of OBLASTS) {
+        items.push({ key: String(o.uid), title: ukOf[o.ru] || (o.uid === 31 ? 'м. Київ' : o.uid === 30 ? 'м. Севастополь' : o.ru),
+          ru: o.ru, kind: o.uid === 31 || o.uid === 30 ? 'город' : 'область', parents: [], rank: 0 });
+      }
+      for (const r of RAIONS) {
+        if (!r.k.includes('|')) continue;
+        const t = r.k.split('|')[1];
+        items.push({ key: r.k, title: t, ru: r.ru || ruPlace(t), kind: 'район', parents: [String(r.o)], sub: oblName(r.o), rank: 1 });
+      }
+      for (const h of H.list) {
+        const [o, t] = h.k.split('|');
+        items.push({ key: h.k, title: t, ru: ruPlace(t), kind: 'громада', parents: [h.r, o].filter(Boolean),
+          sub: [RAION_BY_KEY[h.r]?.ru, oblName(o)].filter(Boolean).join(', '), rank: 2 });
+      }
+      for (const it of items) it.q = `${it.ru} ${it.title}`.toLowerCase().replace(/['’ʼ]/g, '');
+      return (index = items);
+    }
+    async function search(q) {
+      const res = el.querySelector('#loc-results');
+      res.innerHTML = '<p class="small muted">Загрузка…</p>';
+      const items = await buildIndex();
+      q = q.trim().toLowerCase().replace(/['’ʼ]/g, '');
+      const found = (q
+        ? items.filter((it) => it.q.split(/[\s-]+/).some((w) => w.startsWith(q)))
+        : items.filter((it) => it.rank === 0))
+        .sort((a, b) => a.rank - b.rank || a.ru.localeCompare(b.ru, 'ru')).slice(0, 40);
+      res.innerHTML = found.map((it) => `<button class="loc-res" data-key="${esc(it.key)}">
+          <span class="my-name">${esc(it.ru)}${it.sub ? `<span class="muted small">${esc(it.sub)}</span>` : ''}</span>
+          <span class="badge">${it.kind}</span></button>`).join('') || '<p class="small muted">Ничего не найдено</p>';
+    }
+    el.querySelector('#add-loc').addEventListener('click', () => {
+      const box = el.querySelector('#loc-search');
+      box.hidden = !box.hidden;
+      if (!box.hidden) { el.querySelector('#loc-q').focus(); search(''); }
+    });
+    let qTimer;
+    el.querySelector('#loc-q').addEventListener('input', (e) => {
+      clearTimeout(qTimer);
+      qTimer = setTimeout(() => search(e.target.value), 200);
+    });
+    el.querySelector('#loc-results').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-key]');
+      if (!b) return;
+      const it = index.find((x) => x.key === b.dataset.key);
+      if (mine.some((m) => m.location_uid === it.key)) return toast('Уже добавлено');
+      const { error } = await db.from('alert_locations').insert({ location_uid: it.key, title: it.title, parents: it.parents });
+      if (error) return toast(error.message);
+      toast(`Добавлено: ${it.ru}`);
+      el.querySelector('#loc-search').hidden = true;
+      el.querySelector('#loc-q').value = '';
+      loadMine();
     });
 
     renderPushCard(el.querySelector('#push'));
-    await Promise.all([loadState(), loadLocs()]);
+    await loadState();
+    await loadMine();
 
     if (channel) db.removeChannel(channel);
+    let t;
     channel = db
       .channel('alerts-live')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'alert_state' }, () => {
-        if (document.body.contains(svg)) loadState();
+        clearTimeout(t);
+        t = setTimeout(() => { if (document.body.contains(svg)) { loadState().then(drawMine); } }, 800);
       })
       .subscribe();
   },
