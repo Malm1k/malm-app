@@ -84,7 +84,26 @@ const OBLASTS: Record<string, string> = {
 };
 const RANK: Record<string, number> = { yellow: 1, red: 2 };
 
-type Row = { location_uid: string; title: string; location_type: string; oblast_uid: string | null; level: string | null };
+// Особо опасные угрозы — о них сообщаем отдельно, даже если уровень тревоги не менялся
+const DANGER = new Set(['ballistic_missiles', 'mig31k_departure', 'cruise_missiles', 'unspecified_missiles']);
+const THREAT_RU: Record<string, string> = {
+  ballistic_missiles: '🚀 баллистика', mig31k_departure: '✈️ взлёт МиГ-31К (Кинжал)', cruise_missiles: '🚀 крылатые ракеты',
+  unspecified_missiles: '🚀 ракетная опасность', strategic_aircraft_activity: '✈️ стратегическая авиация',
+  tactic_aircraft_activity: '✈️ тактическая авиация', guided_aerial_bombs: '💣 КАБы', drones: '🛩 ударные дроны',
+  air_defense: '🛡 работа ПВО', unknown: 'угроза',
+};
+
+type Row = {
+  location_uid: string; key: string; title: string; location_type: string; oblast_uid: string | null;
+  level: string | null; threats: string[]; changed_at?: string;
+};
+
+// Ключ места: область/Киев/Севастополь — их uid, остальное — "<uid области>|<название>"
+const apos = (t: string) => t.replace(/[’ʼ`]/g, "'");
+function placeKey(title: string, type: string, oblastUid: string | null, uid: string) {
+  if (type === 'oblast' || !oblastUid) return uid;
+  return `${oblastUid}|${apos(title)}`;
+}
 
 async function pollAlerts() {
   const token = Deno.env.get('ALERTS_TOKEN');
@@ -96,85 +115,112 @@ async function pollAlerts() {
   if (!res.ok) return `alerts.in.ua: HTTP ${res.status}`;
   const data = await res.json();
 
-  // Текущее состояние: только воздушные тревоги, по каждому месту — максимальный уровень
+  // Текущее состояние: только воздушные тревоги; по каждому месту — макс. уровень и все угрозы
   const now = new Map<string, Row>();
   for (const a of data.alerts ?? []) {
     if (a.alert_type !== 'air_raid') continue;
     const uid = String(a.location_uid);
     const level = a.alert_level === 'yellow' ? 'yellow' : 'red';
     const isOblast = a.location_type === 'oblast' || OBLASTS[a.location_title] === uid;
-    const row: Row = {
-      location_uid: uid,
-      title: a.location_title,
-      location_type: isOblast ? 'oblast' : a.location_type,
-      oblast_uid: isOblast ? null : (OBLASTS[a.location_oblast] ?? null),
-      level,
-    };
+    const oblastUid = isOblast ? null : (OBLASTS[a.location_oblast] ?? null);
+    const type = isOblast ? 'oblast' : a.location_type;
+    const threats = (a.threats ?? []).map((t: { threat_type: string }) => t.threat_type);
     const prev = now.get(uid);
-    if (!prev || RANK[level] > RANK[prev.level!]) now.set(uid, row);
+    if (prev) {
+      if (RANK[level] > RANK[prev.level!]) prev.level = level;
+      prev.threats = [...new Set([...prev.threats, ...threats])];
+    } else {
+      now.set(uid, { location_uid: uid, key: placeKey(a.location_title, type, oblastUid, uid), title: a.location_title,
+        location_type: type, oblast_uid: oblastUid, level, threats });
+    }
   }
 
   const { data: prevRows } = await sb.from('alert_state').select('*');
-  const before = new Map((prevRows ?? []).map((r) => [r.location_uid, r]));
-  const bootstrap = before.size === 0; // первый запуск — заполняем без уведомлений
+  const before = new Map<string, Row>((prevRows ?? []).map((r) => [r.location_uid, { ...r, threats: r.threats ?? [],
+    key: r.key ?? placeKey(r.title, r.location_type, r.oblast_uid, r.location_uid) }]));
+  const bootstrap = before.size === 0 || !(prevRows ?? []).some((r) => r.key); // первый запуск — без уведомлений
 
-  const changes: { uid: string; title: string; from: string | null; to: string | null }[] = [];
   const upserts: Record<string, unknown>[] = [];
   const deletes: string[] = [];
   const ts = new Date().toISOString();
+  const same = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
   for (const [uid, r] of now) {
     const old = before.get(uid);
-    if (!old || old.level !== r.level) {
-      upserts.push({ ...r, changed_at: ts });
-      changes.push({ uid, title: r.title, from: old?.level ?? null, to: r.level });
-    }
+    if (!old || old.level !== r.level || !same(old.threats, r.threats) || !old.key) upserts.push({ ...r, changed_at: old && old.level === r.level ? old.changed_at : ts });
   }
   for (const [uid, old] of before) {
     if (now.has(uid) || !old.level) continue;
-    changes.push({ uid, title: old.title, from: old.level, to: null });
-    // Области и города оставляем с level = null (отбой), мелкие места удаляем
-    if (old.location_type === 'oblast' || OBLASTS[old.title]) upserts.push({ location_uid: uid, title: old.title, location_type: old.location_type, oblast_uid: old.oblast_uid, level: null, changed_at: ts });
+    if (old.location_type === 'oblast' || OBLASTS[old.title]) upserts.push({ ...old, level: null, threats: [], changed_at: ts });
     else deletes.push(uid);
   }
-  // Гарантируем строку для каждой области (для карты «нет тревоги»)
   for (const [title, uid] of Object.entries(OBLASTS)) {
-    if (!now.has(uid) && !before.has(uid)) upserts.push({ location_uid: uid, title, location_type: 'oblast', oblast_uid: null, level: null, changed_at: ts });
+    if (!now.has(uid) && !before.has(uid)) upserts.push({ location_uid: uid, key: uid, title, location_type: 'oblast', oblast_uid: null, level: null, threats: [], changed_at: ts });
   }
-
   if (upserts.length) await sb.from('alert_state').upsert(upserts);
   if (deletes.length) await sb.from('alert_state').delete().in('location_uid', deletes);
+  if (bootstrap) return { active: now.size, bootstrap: true };
 
-  // Уведомления
-  let pushed = 0;
-  if (!bootstrap && changes.length) {
-    const uids = changes.map((c) => c.uid);
-    const { data: subs } = await sb.from('alert_locations').select('*').in('location_uid', uids);
-    for (const c of changes) {
-      const who = (subs ?? []).filter((s) => {
-        if (s.location_uid !== c.uid) return false;
-        const lvl = c.to ?? c.from;                     // для отбоя — уровень, который закончился
-        return lvl === 'red' ? s.notify_red : s.notify_yellow;
-      }).map((s) => s.user_id);
-      if (!who.length) continue;
-      pushed += await pushToUsers(who, alertText(c));
+  // Уведомления: для каждой подписки сравниваем «итоговое» состояние места (само место + родители) до и после
+  const byKeyNow = new Map<string, Row>(); for (const r of now.values()) byKeyNow.set(r.key, r);
+  const byKeyBefore = new Map<string, Row>(); for (const r of before.values()) if (r.level) byKeyBefore.set(r.key, r);
+  const eff = (m: Map<string, Row>, keys: string[]) => {
+    let level: string | null = null; const threats = new Set<string>();
+    for (const k of keys) {
+      const r = m.get(k);
+      if (!r?.level) continue;
+      if (!level || RANK[r.level] > RANK[level]) level = r.level;
+      r.threats.forEach((t) => threats.add(t));
     }
+    return { level, threats };
+  };
+
+  const { data: subs } = await sb.from('alert_locations').select('*');
+  let pushed = 0;
+  for (const s of subs ?? []) {
+    const keys = [s.location_uid, ...(s.parents ?? [])];
+    const a = eff(byKeyBefore, keys), b = eff(byKeyNow, keys);
+    const newDanger = [...b.threats].filter((t) => DANGER.has(t) && !a.threats.has(t));
+    let msg: Payload | null = null;
+    if (a.level !== b.level) {
+      const lvl = b.level ?? a.level;
+      if (lvl === 'red' ? s.notify_red : s.notify_yellow) msg = alertText(s.title, a.level, b.level, [...b.threats]);
+    } else if (b.level && newDanger.length && s.notify_red) {
+      msg = dangerText(s.title, newDanger);
+    }
+    if (msg) pushed += await pushToUsers([s.user_id], msg);
   }
-  return { active: now.size, changes: changes.length, pushed, bootstrap };
+  return { active: now.size, pushed };
 }
 
-function alertText(c: { title: string; from: string | null; to: string | null }): Payload {
-  const tag = `alert-${c.title}`;
+function threatLine(threats: string[]) {
+  const t = threats.filter((x) => THREAT_RU[x]).sort((x, y) => Number(DANGER.has(y)) - Number(DANGER.has(x)));
+  return t.length ? 'Угроза: ' + t.map((x) => THREAT_RU[x]).join(', ') + '.' : '';
+}
+
+function alertText(title: string, from: string | null, to: string | null, threats: string[]): Payload {
+  const place = ruPlace(title);
+  const tag = `alert-${title}`;
   const url = './#/war';
-  if (c.to === 'red' && c.from === 'yellow')
-    return { title: `🔴 Уровень повышен: ${c.title}`, body: 'Красная тревога — угроза ракетного или комбинированного удара. В укрытие!', tag, url };
-  if (c.to === 'red')
-    return { title: `🔴 Тревога: ${c.title}`, body: 'Красный уровень — угроза ракетного или комбинированного удара. В укрытие!', tag, url };
-  if (c.to === 'yellow' && c.from === 'red')
-    return { title: `🟡 Уровень снижен: ${c.title}`, body: 'Жёлтый уровень — угроза дронов.', tag, url };
-  if (c.to === 'yellow')
-    return { title: `🟡 Тревога: ${c.title}`, body: 'Жёлтый уровень — угроза ударных дронов.', tag, url };
-  return { title: `🟢 Отбой: ${c.title}`, body: 'Тревога закончилась.', tag, url };
+  const danger = threats.some((t) => DANGER.has(t));
+  const tl = threatLine(threats);
+  if (to === 'red') {
+    const head = danger ? '🚨 ОСОБО ОПАСНО' : (from === 'yellow' ? '🔴 Уровень повышен' : '🔴 Тревога');
+    return { title: `${head}: ${place}`, body: `${tl || 'Красный уровень — ракетная или комбинированная угроза.'} Немедленно в укрытие!`.trim(), tag, url };
+  }
+  if (to === 'yellow') {
+    const head = from === 'red' ? '🟡 Уровень снижен' : '🟡 Тревога';
+    return { title: `${head}: ${place}`, body: tl || 'Жёлтый уровень — угроза ударных дронов.', tag, url };
+  }
+  return { title: `🟢 Отбой: ${place}`, body: 'Тревога закончилась.', tag, url };
+}
+
+function dangerText(title: string, newDanger: string[]): Payload {
+  return {
+    title: `🚨 ОСОБО ОПАСНО: ${ruPlace(title)}`,
+    body: `Добавилась угроза: ${newDanger.map((x) => THREAT_RU[x]).join(', ')}. Немедленно в укрытие!`,
+    tag: `alert-${title}`, url: './#/war',
+  };
 }
 
 // ---------------------------------------------------------------- напоминания
@@ -264,6 +310,95 @@ async function tickReminders() {
     await sb.from('reminders').update({ last_fired_at: new Date(nowTs).toISOString(), ...next }).eq('id', r.id);
   }
   return { fired: (due ?? []).length, pushed };
+}
+
+// ---------------------------------------------------------------- перевод названий (копия js/i18n-ua.js)
+const RAION_RU: Record<string, string> = {"Бахчисарайський":"Бахчисарайский","Білогірський":"Белогорский","Джанкойський":"Джанкойский","Євпаторійський":"Евпаторийский","Керченський":"Керченский","Курманський":"Курманский","Перекопський":"Перекопский","Сімферопольський":"Симферопольский","Феодосійський":"Феодосийский","Ялтинський":"Ялтинский","Вінницький":"Винницкий","Гайсинський":"Гайсинский","Жмеринський":"Жмеринский","Могилів-Подільський":"Могилев-Подольский","Тульчинський":"Тульчинский","Хмільницький":"Хмельницкий","Володимирський":"Владимирский","Камінь-Каширський":"Камень-Каширский","Ковельський":"Ковельский","Луцький":"Луцкий","Дніпровський":"Днипровский","Кам'янський":"Каменский","Криворізький":"Криворожский","Нікопольський":"Никопольский","Самарівський":"Самаровский","Павлоградський":"Павлоградский","Синельниківський":"Синельниковский","Бахмутський":"Бахмутский","Волноваський":"Волновахский","Горлівський":"Горловский","Донецький":"Донецкий","Кальміуський":"Кальмиусский","Краматорський":"Краматорский","Маріупольський":"Мариупольский","Покровський":"Покровский","Бердичівський":"Бердичевский","Житомирський":"Житомирский","Коростенський":"Коростенский","Звягельський":"Звягельский","Берегівський":"Береговский","Мукачівський":"Мукачевский","Рахівський":"Раховский","Тячівський":"Тячевский","Ужгородський":"Ужгородский","Хустський":"Хустский","Бердянський":"Бердянский","Василівський":"Васильевский","Запорізький":"Запорожский","Мелітопольський":"Мелитопольский","Пологівський":"Пологовский","Верховинський":"Верховинский","Івано-Франківський":"Ивано-Франковский","Калуський":"Калушский","Коломийський":"Коломыйский","Косівський":"Косовский","Надвірнянський":"Надворнянский","Білоцерківський":"Белоцерковский","Бориспільський":"Бориспольский","Броварський":"Броварский","Бучанський":"Бучанский","Вишгородський":"Вышгородский","Обухівський":"Обуховский","Фастівський":"Фастовский","Голованівський":"Голованевский","Кропивницький":"Кропивницкий","Новоукраїнський":"Новоукраинский","Олександрійський":"Александрийский","Алчевський":"Алчевский","Довжанський":"Должанский","Луганський":"Луганский","Ровеньківський":"Ровеньковский","Сватівський":"Сватовский","Сіверськодонецький":"Северодонецкий","Старобільський":"Старобельский","Щастинський":"Счастьинский","Дрогобицький":"Дрогобычский","Золочівський":"Золочевский","Львівський":"Львовский","Самбірський":"Самборский","Стрийський":"Стрыйский","Шептицький":"Шептицкий","Яворівський":"Яворовский","Баштанський":"Баштанский","Вознесенський":"Вознесенский","Миколаївський":"Николаевский","Первомайський":"Первомайский","Березівський":"Березовский","Білгород-Дністровський":"Белгород-Днестровский","Болградський":"Болградский","Ізмаїльський":"Измаильский","Одеський":"Одесский","Подільський":"Подольский","Роздільнянський":"Раздельнянский","Кременчуцький":"Кременчугский","Лубенський":"Лубенский","Миргородський":"Миргородский","Полтавський":"Полтавский","Вараський":"Варашский","Дубенський":"Дубенский","Рівненський":"Ровенский","Сарненський":"Сарненский","Конотопський":"Конотопский","Охтирський":"Ахтырский","Роменський":"Роменский","Сумський":"Сумский","Шосткинський":"Шосткинский","Кременецький":"Кременецкий","Тернопільський":"Тернопольский","Чортківський":"Чортковский","Богодухівський":"Богодуховский","Ізюмський":"Изюмский","Берестинський":"Берестинский","Куп'янський":"Купянский","Лозівський":"Лозовский","Харківський":"Харьковский","Чугуївський":"Чугуевский","Бериславський":"Бериславский","Генічеський":"Генический","Каховський":"Каховский","Скадовський":"Скадовский","Херсонський":"Херсонский","Кам'янець-Подільський":"Каменец-Подольский","Хмельницький":"Хмельницкий","Шепетівський":"Шепетовский","Звенигородський":"Звенигородский","Золотоніський":"Золотоношский","Уманський":"Уманский","Черкаський":"Черкасский","Вижницький":"Вижницкий","Дністровський":"Днестровский","Чернівецький":"Черновицкий","Корюківський":"Корюковский","Ніжинський":"Нежинский","Новгород-Сіверський":"Новгород-Северский","Прилуцький":"Прилукский","Чернігівський":"Черниговский"};
+const OBLAST_RU: Record<string, string> = {
+  'Вінницька область': 'Винницкая область', 'Волинська область': 'Волынская область',
+  'Дніпропетровська область': 'Днепропетровская область', 'Донецька область': 'Донецкая область',
+  'Житомирська область': 'Житомирская область', 'Закарпатська область': 'Закарпатская область',
+  'Запорізька область': 'Запорожская область', 'Івано-Франківська область': 'Ивано-Франковская область',
+  'Київська область': 'Киевская область', 'Кіровоградська область': 'Кировоградская область',
+  'Луганська область': 'Луганская область', 'Львівська область': 'Львовская область',
+  'Миколаївська область': 'Николаевская область', 'Одеська область': 'Одесская область',
+  'Полтавська область': 'Полтавская область', 'Рівненська область': 'Ровенская область',
+  'Сумська область': 'Сумская область', 'Тернопільська область': 'Тернопольская область',
+  'Харківська область': 'Харьковская область', 'Херсонська область': 'Херсонская область',
+  'Хмельницька область': 'Хмельницкая область', 'Черкаська область': 'Черкасская область',
+  'Чернівецька область': 'Черновицкая область', 'Чернігівська область': 'Черниговская область',
+  'Автономна Республіка Крим': 'АР Крым', 'Чорнобильська зона відчуження': 'Чернобыльская зона отчуждения', 'м. Київ': 'Киев', 'м. Севастополь': 'Севастополь',
+};
+
+// Города и корни, которые правилами не перевести
+const WORDS: Record<string, string> = {
+  'Київ': 'Киев', 'Харків': 'Харьков', 'Запоріжжя': 'Запорожье', 'Дніпро': 'Днепр', 'Миколаїв': 'Николаев',
+  'Чернігів': 'Чернигов', 'Львів': 'Львов', 'Рівне': 'Ровно', 'Одеса': 'Одесса', 'Суми': 'Сумы',
+  'Черкаси': 'Черкассы', 'Вінниця': 'Винница', 'Чернівці': 'Черновцы', 'Кривий': 'Кривой', 'Ріг': 'Рог',
+  'Біла': 'Белая', 'Церква': 'Церковь', 'Кременчук': 'Кременчуг', 'Охтирка': 'Ахтырка', 'Ромни': 'Ромны',
+  'Лубни': 'Лубны', 'Бровари': 'Бровары', 'Енергодар': 'Энергодар', 'Ізмаїл': 'Измаил', 'Ніжин': 'Нежин',
+  'Олександрія': 'Александрия', 'Лозова': 'Лозовая', 'Чугуїв': 'Чугуев', 'Балаклія': 'Балаклея',
+  'Слов\'янськ': 'Славянск', 'Куп\'янськ': 'Купянск', 'Кам\'янське': 'Каменское', 'Ірпінь': 'Ирпень',
+  'Знам\'янка': 'Знаменка', 'Подільськ': 'Подольск', 'Синельникове': 'Синельниково', 'Павлоград': 'Павлоград',
+  'Нікополь': 'Никополь', 'Марганець': 'Марганец', 'Маріуполь': 'Мариуполь', 'Мелітополь': 'Мелитополь',
+  'Покровськ': 'Покровск', 'Краматорськ': 'Краматорск', 'Бердянськ': 'Бердянск', 'Вовчанськ': 'Волчанск',
+  'Ізюм': 'Изюм', 'Глухів': 'Глухов', 'Шостка': 'Шостка', 'Конотоп': 'Конотоп', 'Прилуки': 'Прилуки',
+  'Херсон': 'Херсон', 'Очаків': 'Очаков', 'Хмельницький': 'Хмельницкий', 'Кропивницький': 'Кропивницкий',
+  'Івано-Франківськ': 'Ивано-Франковск', 'Тернопіль': 'Тернополь', 'Луцьк': 'Луцк', 'Житомир': 'Житомир',
+  'Умань': 'Умань', 'Полтава': 'Полтава', 'Ужгород': 'Ужгород', 'Мукачево': 'Мукачево',
+};
+// Прилагательные-исключения (громады и т.п.)
+const ADJ: Record<string, string> = {
+  'Київська': 'Киевская', 'Харківська': 'Харьковская', 'Запорізька': 'Запорожская', 'Дніпровська': 'Днепровская',
+  'Миколаївська': 'Николаевская', 'Чернігівська': 'Черниговская', 'Львівська': 'Львовская', 'Одеська': 'Одесская',
+  'Сумська': 'Сумская', 'Черкаська': 'Черкасская', 'Вінницька': 'Винницкая', 'Чернівецька': 'Черновицкая',
+  'Криворізька': 'Криворожская', 'Кременчуцька': 'Кременчугская', 'Охтирська': 'Ахтырская', 'Роменська': 'Роменская',
+  'Лубенська': 'Лубенская', 'Броварська': 'Броварская', 'Енергодарська': 'Энергодарская', 'Ізмаїльська': 'Измаильская',
+  'Ніжинська': 'Нежинская', 'Олександрійська': 'Александрийская', 'Лозівська': 'Лозовская', 'Чугуївська': 'Чугуевская',
+  'Балаклійська': 'Балаклеевская', 'Слов\'янська': 'Славянская', 'Куп\'янська': 'Купянская',
+  'Кам\'янська': 'Каменская', 'Ірпінська': 'Ирпенская', 'Вовчанська': 'Волчанская', 'Білоцерківська': 'Белоцерковская',
+  'Новгород-Сіверська': 'Новгород-Северская', 'Сіверськодонецька': 'Северодонецкая',
+};
+
+function word(w: string): string {
+  if (WORDS[w]) return WORDS[w];
+  if (ADJ[w]) return ADJ[w];
+  let s = w.replace(/['’ʼ`]/g, '');
+  s = s.replace(/^Олександр/, 'Александр').replace(/олександр/g, 'александр')
+       .replace(/^Микол/, 'Никол').replace(/^Під/, 'Под').replace(/^Чорно/, 'Черно')
+       .replace(/піль/g, 'поль')
+       .replace(/ів(?=ськ|цьк|к|$)/g, 'ов')
+       .replace(/ї/g, 'и').replace(/Ї/g, 'И')
+       .replace(/і/g, 'и').replace(/І/g, 'И')
+       .replace(/є/g, 'е').replace(/Є/g, 'Е')
+       .replace(/ґ/g, 'г').replace(/Ґ/g, 'Г');
+  s = s.replace(/цька$/, 'цкая').replace(/ська$/, 'ская').replace(/зька$/, 'зская')
+       .replace(/цький$/, 'цкий').replace(/ський$/, 'ский')
+       .replace(/цьке$/, 'цкое').replace(/ське$/, 'ское')
+       .replace(/ька$/, 'кая').replace(/ний$/, 'ный').replace(/на$/, 'ная')
+       .replace(/ьськ/g, 'ьск').replace(/ськ/g, 'ск').replace(/цьк/g, 'цк');
+  return s;
+}
+
+const cache = new Map<string, string>();
+function ruPlace(title: string): string {
+  if (!title) return '';
+  if (OBLAST_RU[title]) return OBLAST_RU[title];
+  if (cache.has(title)) return cache.get(title)!;
+  let t = title.replace(/['’ʼ`]/g, "'");
+  let out: string;
+  let m: RegExpMatchArray | null;
+  if ((m = t.match(/^(.+) район$/))) {
+    out = `${RAION_RU[m[1]] || m[1].split(/(?=[-\s])|(?<=[-\s])/).map(word).join('')} район`;
+  } else if ((m = t.match(/^(.+) територіальна громада$/))) {
+    out = `${m[1].split(/(-|\s)/).map((x) => (/^(-|\s)$/.test(x) ? x : word(x))).join('')} громада`;
+  } else if ((m = t.match(/^м\. (.+)$/))) {
+    out = `г. ${m[1].split(/(-|\s)/).map((x) => (/^(-|\s)$/.test(x) ? x : word(x))).join('')}`;
+  } else {
+    out = t.split(/(-|\s)/).map((x) => (/^(-|\s)$/.test(x) ? x : word(x))).join('');
+  }
+  cache.set(title, out);
+  return out;
 }
 
 // ---------------------------------------------------------------- вход
