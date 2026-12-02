@@ -1,5 +1,5 @@
 // Общие настройки приложения.
-export const APP_VERSION = '0.9.0';
+export const APP_VERSION = '0.9.1';
 
 // Supabase (база данных, вход, файлы). Проект: malm-app (supabase.com, аккаунт Malm1k через GitHub).
 // Publishable key — публичный, его можно хранить в коде: доступ к данным ограничен правилами RLS.

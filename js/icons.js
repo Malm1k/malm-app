@@ -2,6 +2,7 @@
 // Использование: import { icon } from './icons.js'; icon('check')  →  '<svg …>'
 const P = {
   check: '<path d="M20 6 9 17l-5-5"/>',
+  home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/>',
   alarm: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M5 3 2 6M22 6l-3-3"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   coin: '<circle cx="12" cy="12" r="9"/><path d="M9.5 7.5h3.8a2.2 2.2 0 0 1 0 4.4H9.5zm0 4.4h4.3a2.3 2.3 0 0 1 0 4.6H9.5zM11 6v1.5m0 9V18m2-12v1.5m0 9V18"/>',

@@ -19,24 +19,44 @@ function save(key, data) {
   try { localStorage.setItem(key, JSON.stringify({ t: Date.now(), data })); } catch { /* мало места */ }
 }
 
-// [{ cc: 'USD', name: 'Долар США', rate: 41.5, date: '03.12.2026' }, ...] — гривен за 1 единицу
-export async function nbuRates() {
-  const hit = cached('malm.nbu', 3600e3);
+// Дата по Киеву: '20261202'
+const kyivDate = (d = new Date()) => new Intl.DateTimeFormat('sv', { timeZone: 'Europe/Kyiv' }).format(d).replace(/-/g, '');
+
+async function nbuFetch(url, key) {
+  const hit = cached(key, 3600e3);
   if (hit) return hit;
   try {
-    const res = await fetch(NBU_URL);
+    const res = await fetch(url);
     if (!res.ok) throw new Error(res.status);
     const raw = await res.json();
     const data = raw
       .filter((r) => r.cc && r.rate)
       .map((r) => ({ cc: r.cc, name: r.txt, rate: r.rate, date: r.exchangedate }));
-    save('malm.nbu', data);
+    if (!data.length) throw new Error('пусто');
+    save(key, data);
     return data;
   } catch (e) {
-    const old = stale('malm.nbu');
+    const old = stale(key);
     if (old) return old;
     throw new Error('Не удалось получить курс НБУ');
   }
+}
+
+// Курс НБУ на СЕГОДНЯ (по Киеву).
+// [{ cc: 'USD', name: 'Долар США', rate: 41.5, date: '02.12.2026' }, ...] — гривен за 1 единицу.
+// Важно: без даты НБУ после ~15:30 отдаёт уже завтрашний курс — поэтому дату передаём явно.
+export function nbuRates() {
+  const d = kyivDate();
+  return nbuFetch(`${NBU_URL}&date=${d}`, `malm.nbu.${d}`);
+}
+
+// Курс НБУ на завтра, если банк его уже объявил (обычно после обеда), иначе null
+export async function nbuTomorrow() {
+  try {
+    const latest = await nbuFetch(NBU_URL, 'malm.nbu.latest');
+    const [dd, mm, yyyy] = (latest[0]?.date || '').split('.');
+    return `${yyyy}${mm}${dd}` > kyivDate() ? latest : null;
+  } catch { return null; }
 }
 
 // { USD: { buy, sell }, EUR: { buy, sell } }

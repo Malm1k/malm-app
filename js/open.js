@@ -68,7 +68,7 @@ function start() {
   const zone = view.querySelector('#zone');
   const prog = view.querySelector('#prog');
   const sendBtn = view.querySelector('#send');
-  let maxFile = 50 * 1024 * 1024;
+  let maxFile = 200 * 1024 * 1024;
   let picked = [];
   let items = [];
 
@@ -112,8 +112,14 @@ function start() {
           if (f.size > maxFile) throw new Error(`больше ${maxFile / 1048576} МБ`);
           sendBtn.textContent = `${files.length > 1 ? `${n + 1}/${files.length} · ` : ''}${f.name}`;
           prog.hidden = false;
-          const { path, url } = await call('upload', { name: f.name, size: f.size, mime: f.type });
-          await put(url, f, (loaded) => { prog.firstElementChild.style.width = `${Math.round(((sent + loaded) / total) * 100)}%`; });
+          const { path, urls, chunk } = await call('upload', { name: f.name, size: f.size, mime: f.type });
+          // Большие файлы — частями (сервер выдал по ссылке на каждую часть)
+          for (const [i, url] of urls.entries()) {
+            const part = urls.length > 1 ? f.slice(i * chunk, Math.min(f.size, (i + 1) * chunk)) : f;
+            const base = sent + i * chunk;
+            if (urls.length > 1) sendBtn.textContent = `${files.length > 1 ? `${n + 1}/${files.length} · ` : ''}часть ${i + 1}/${urls.length} · ${f.name}`;
+            await put(url, part, (loaded) => { prog.firstElementChild.style.width = `${Math.round(((base + loaded) / total) * 100)}%`; });
+          }
           await call('commit', { path, name: f.name, size: f.size, mime: f.type });
           sent += f.size;
           picked = picked.filter((p) => p !== f);
@@ -136,7 +142,7 @@ function start() {
   const dlUrl = (it) => `${it.url}&download=${encodeURIComponent(it.name || 'file')}`;
   function draw() {
     list.innerHTML = items.length ? items.map((it) => {
-      const isImg = it.kind === 'file' && /^image\//.test(it.mime || '') && it.url;
+      const isImg = it.kind === 'file' && it.chunks <= 1 && /^image\//.test(it.mime || '') && it.url;
       const meta = `<div class="muted small">${esc(it.sender || 'гость')} · ${timeAgo(it.created_at)}</div>`;
       if (it.kind === 'text') {
         const linkified = esc(it.body).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
@@ -148,7 +154,8 @@ function start() {
         ${isImg ? `<a href="${esc(it.url)}" target="_blank" rel="noopener"><img class="drop-img" src="${esc(it.url)}" alt="" loading="lazy"></a>` : ''}
         <div class="drop-file">${icon(isImg ? 'image' : 'file')}<b>${esc(it.name)}</b><span class="muted small">${fmtSize(it.size)}</span></div>
         ${meta}
-        <div class="btn-row">${it.url ? `<a class="btn sm" href="${esc(dlUrl(it))}" download="${esc(it.name)}">${icon('download')} Скачать</a>` : ''}
+        <div class="btn-row">${it.chunks > 1 ? `<button class="sm" data-join>${icon('download')} Скачать</button>`
+          : it.url ? `<a class="btn sm" href="${esc(dlUrl(it))}" download="${esc(it.name)}">${icon('download')} Скачать</a>` : ''}
           <button class="secondary sm" data-del aria-label="Удалить">${icon('trash')}</button></div></div>`;
     }).join('') : `<div class="card open-empty">${icon('swap')}<p class="muted">Пока пусто. Отправь первый файл или текст.</p></div>`;
   }
@@ -176,6 +183,34 @@ function start() {
     const card = e.target.closest('.drop');
     const it = items.find((x) => x.id === card?.dataset.id);
     if (!it) return;
+    const join = e.target.closest('[data-join]');
+    if (join) {
+      // Файл из частей: скачиваем все части и склеиваем в браузере
+      join.disabled = true;
+      try {
+        const parts = [];
+        for (const [i, u] of it.urls.entries()) {
+          join.textContent = `Часть ${i + 1}/${it.urls.length}…`;
+          const r = await fetch(u);
+          if (!r.ok) throw new Error(`часть ${i + 1}: ${r.status}`);
+          parts.push(await r.blob());
+        }
+        const blob = new Blob(parts, { type: it.mime || 'application/octet-stream' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = it.name || 'file';
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      } catch (err) {
+        toast('Не удалось скачать: ' + (err.message || err));
+      } finally {
+        join.disabled = false;
+        join.innerHTML = `${icon('download')} Скачать`;
+      }
+      return;
+    }
     if (e.target.closest('[data-copy]')) {
       try { await navigator.clipboard.writeText(it.body); toast('Скопировано'); } catch { toast('Не удалось скопировать'); }
     } else if (e.target.closest('[data-del]')) {

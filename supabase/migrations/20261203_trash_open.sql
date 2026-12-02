@@ -40,3 +40,8 @@ grant select, insert, update, delete on public.open_items to service_role;
 insert into storage.buckets (id, name, public, file_size_limit)
 values ('open-drops', 'open-drops', false, 52428800)
 on conflict (id) do nothing;
+
+-- v0.9.1: начало тревоги (started_at из alerts.in.ua) — для точной длительности; файлы в Open частями
+alter table public.alert_state add column if not exists started_at timestamptz;
+alter table public.open_items add column if not exists chunks int not null default 1;
+grant insert, update on public.app_config to service_role;

@@ -36,9 +36,10 @@ async function destroy({ table, rows, row }) {
 }
 
 // Кнопка «Корзина (N)» внизу списка
+// Кнопка «Корзина» в заголовке списка — видна всегда, с числом удалённых
 export const trashButton = (rows) => {
   const n = trashed(rows).length;
-  return n ? `<button class="link-btn trash-link" data-trash>${icon('trash')} Корзина · ${n}</button>` : '';
+  return `<button class="trash-link" data-trash aria-label="Корзина">${icon('trash')} Корзина${n ? ` <b>${n}</b>` : ''}</button>`;
 };
 
 // Панель корзины. label(row) — заголовок записи.

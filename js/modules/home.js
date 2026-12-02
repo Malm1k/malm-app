@@ -13,8 +13,8 @@ window.addEventListener('malm:synced', () => reload?.());
 
 export default {
   id: 'home',
-  title: 'Задачи',
-  icon: icon('check'),
+  title: 'Главная',
+  icon: icon('home'),
   async render(el) {
     el.innerHTML = '<div id="fx"></div><div id="tasks-root"></div>';
     renderCurrencyWidget(el.querySelector('#fx'));
@@ -81,14 +81,14 @@ export default {
       const open = live.filter((t) => !t.done);
       const done = live.filter((t) => t.done).sort((a, b) => (b.done_at || '').localeCompare(a.done_at || ''));
       listEl.innerHTML = `
+        <div class="list-head"><span class="group-title">Задачи</span>${trashButton(tasks)}</div>
         <div class="card task-list">
           ${open.length ? open.map(row).join('') : '<p class="muted">Активных задач нет</p>'}
         </div>
         ${done.length ? `
           <button class="secondary sm" id="show-done" style="margin:4px 0 12px">
             ${showDone ? 'Скрыть' : 'Показать'} выполненные (${done.length})</button>
-          ${showDone ? `<div class="card task-list done-list">${done.map(row).join('')}</div>` : ''}` : ''}
-        ${trashButton(tasks)}`;
+          ${showDone ? `<div class="card task-list done-list">${done.map(row).join('')}</div>` : ''}` : ''}`;
     }
 
     function row(t) {

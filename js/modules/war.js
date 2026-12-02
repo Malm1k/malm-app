@@ -4,7 +4,7 @@
 import { icon, dot } from '../icons.js';
 import { getDb } from '../db.js';
 import { getUser, renderLogin } from '../auth.js';
-import { esc, timeAgo, toast } from '../ui.js';
+import { esc, toast } from '../ui.js';
 import { VIEWBOX, OBLASTS, RAIONS } from '../data/ukraine-map.js';
 import { ruPlace, OBLAST_RU } from '../i18n-ua.js';
 import { renderPushCard } from '../push.js';
@@ -24,6 +24,20 @@ const RANK = { yellow: 1, red: 2 };
 
 const oblName = (uid) => OBL_BY_UID[String(uid)]?.ru || String(uid);
 const maxLevel = (arr) => arr.filter(Boolean).reduce((m, s) => (!m || RANK[s.level] > RANK[m] ? s.level : m), null);
+// Начало тревоги: started_at от alerts.in.ua (если сервер ещё не записал — время смены уровня)
+const startOf = (s) => s?.started_at || s?.changed_at;
+// Длительность: «2 д 3 ч 15 мин»
+function dur(fromIso) {
+  const m = Math.max(0, Math.floor((Date.now() - new Date(fromIso)) / 60000));
+  const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
+  if (!m) return 'меньше минуты';
+  return [d && `${d} д`, h && `${h} ч`, mm && `${mm} мин`].filter(Boolean).join(' ');
+}
+const hhmm = (iso) => {
+  const d = new Date(iso);
+  const sameDay = d.toDateString() === new Date().toDateString();
+  return d.toLocaleString('ru-RU', sameDay ? { hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+};
 const plural = (n, a, b, c) => (n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c);
 const ui = (() => { try { return JSON.parse(localStorage.getItem('malm.war') || '{}'); } catch { return {}; } })();
 const saveUi = () => { try { localStorage.setItem('malm.war', JSON.stringify(ui)); } catch { /* приватный режим */ } };
@@ -49,6 +63,7 @@ export default {
     const db = await getDb();
 
     el.innerHTML = `
+      <div id="my-status"></div>
       <div class="war-layout"><div class="col">
       <div class="card map-card">
         <div class="map-head">
@@ -164,7 +179,7 @@ export default {
       const list = Object.values(groups).map((g) => {
         const all = [g.whole, ...g.parts].filter(Boolean);
         return { ...g, level: maxLevel(all), threats: new Set(all.flatMap((s) => s.threats || [])),
-          since: all.reduce((m, s) => (!m || s.changed_at < m ? s.changed_at : m), null) };
+          since: all.reduce((m, s) => (!m || startOf(s) < m ? startOf(s) : m), null) };
       }).filter((g) => g.level)
         .sort((a, b) => RANK[b.level] - RANK[a.level] || Number(!!b.whole) - Number(!!a.whole) || oblName(a.uid).localeCompare(oblName(b.uid), 'ru'));
 
@@ -188,7 +203,7 @@ export default {
           return `<div class="now-obl">
             <button class="now-row" data-toggle="${g.uid}" aria-expanded="${o}">
               <span class="now-name">${esc(oblName(g.uid))}
-                <span class="muted small">${g.whole ? 'вся область' : `${g.parts.length} ${plural(g.parts.length, 'район/громада', 'района/громады', 'районов/громад')}`} · ${timeAgo(g.since)}</span></span>
+                <span class="muted small">${g.whole ? 'вся область' : `${g.parts.length} ${plural(g.parts.length, 'район/громада', 'района/громады', 'районов/громад')}`} · ${dur(g.since)}</span></span>
               <span class="badge lvl-${g.level}">${dot(g.level)}${g.level === 'red' ? 'красная' : 'жёлтая'}</span>
               ${g.parts.length || g.threats.size ? `<span class="chev sm ${o ? 'open' : ''}">${icon('chevron')}</span>` : '<span></span>'}
             </button>
@@ -212,10 +227,45 @@ export default {
       if (error) { nowCard.innerHTML = `<p>${esc(error.message)}</p>`; return; }
       state = data.filter((s) => s.level);
       byKey = Object.fromEntries(state.map((s) => [s.key || s.location_uid, s]));
-      const last = data.reduce((m, s) => (s.changed_at > m ? s.changed_at : m), data[0]?.changed_at || '');
-      el.querySelector('#upd').textContent = data.length ? `обновлено ${timeAgo(last)}` : 'нет данных';
+      loadedAt = Date.now();
+      const { data: cfg } = await db.from('app_config').select('value').eq('key', 'alerts_polled_at').maybeSingle();
+      polledAt = cfg?.value || null;
+      drawUpd();
       drawNow();
       drawMap();
+      drawStatus();
+    }
+    let loadedAt = 0, polledAt = null;
+    // Свежесть данных: когда сервер последний раз опрашивал alerts.in.ua (он делает это каждые ~20 сек)
+    function drawUpd() {
+      const b = el.querySelector('#upd');
+      if (!b) return;
+      const age = polledAt ? (Date.now() - new Date(polledAt)) / 1000 : null;
+      b.classList.toggle('stale', age != null && age > 180);
+      b.textContent = age == null ? `загружено ${hhmm(new Date(loadedAt).toISOString())}`
+        : age < 60 ? 'в прямом эфире' : age > 180 ? `данные от ${hhmm(polledAt)} — сервер не отвечает` : `обновлено ${Math.round(age / 60)} мин назад`;
+    }
+
+    // Активные тревоги в моих местах — сверху страницы, с точной длительностью
+    function myActive(l) {
+      const rows = [byKey[l.location_uid], ...(l.parents || []).map((p) => byKey[p])].filter((s) => s?.level);
+      if (!rows.length) return null;
+      return { level: maxLevel(rows), since: rows.reduce((m, s) => (!m || startOf(s) < m ? startOf(s) : m), null),
+        threats: [...new Set(rows.flatMap((s) => s.threats || []))] };
+    }
+    function drawStatus() {
+      const box = el.querySelector('#my-status');
+      if (!box || !mine.length) { if (box) box.innerHTML = ''; return; }
+      const act = mine.map((l) => ({ l, a: myActive(l) })).filter((x) => x.a)
+        .sort((x, y) => RANK[y.a.level] - RANK[x.a.level]);
+      box.innerHTML = act.length ? `<div class="card my-status ${act.some((x) => x.a.level === 'red') ? 'red' : 'yellow'}">
+          ${act.map(({ l, a }) => `<div class="ms-row">
+            <span class="ms-name">${dot(a.level)}<b>${esc(placeLabel(l))}</b>
+              <span class="muted small">${a.level === 'red' ? 'красная' : 'жёлтая'} тревога с ${hhmm(a.since)}${a.threats.length ? ' · ' + a.threats.map((t) => THREAT_RU[t]).filter(Boolean).join(', ') : ''}</span></span>
+            <span class="ms-dur">${dur(a.since)}</span></div>`).join('')}
+        </div>`
+        : `<div class="card my-status ok"><div class="ms-row"><span class="ms-name">${dot('ok')}<b>В твоих зонах тревоги нет</b>
+            <span class="muted small">${mine.map(placeLabel).join(', ')}</span></span></div></div>`;
     }
 
     // ---------------- мои места ----------------
@@ -224,6 +274,7 @@ export default {
       const { data } = await db.from('alert_locations').select('*').order('created_at');
       mine = data || [];
       drawMine();
+      drawStatus();
     }
     function placeLabel(l) {
       if (OBL_BY_UID[l.location_uid]) return oblName(l.location_uid);
@@ -234,11 +285,13 @@ export default {
     function drawMine() {
       const box = el.querySelector('#my-locs');
       box.innerHTML = mine.length ? mine.map((l) => {
-        const lvl = maxLevel([byKey[l.location_uid], ...(l.parents || []).map((p) => byKey[p])]);
+        const act = myActive(l);
+        const lvl = act?.level;
         const obl = l.parents?.length ? oblName(l.parents[l.parents.length - 1]) : '';
         const isObl = OBL_BY_UID[l.location_uid] && !['30', '31'].includes(l.location_uid);
         return `<div class="my-loc" data-id="${l.id}">
           <span class="my-name"><span>${lvl ? dot(lvl) : ''}${esc(placeLabel(l))}</span>${obl ? `<span class="muted small">${esc(obl)}</span>` : ''}
+            ${act ? `<span class="small lvl-${lvl}">тревога ${dur(act.since)}</span>` : ''}
             ${isObl ? `<button class="link-btn sm" data-pick="${l.location_uid}">${ui.pick === l.location_uid ? 'Отмена' : 'Только мой район →'}</button>` : ''}</span>
           <span class="btn-row nowrap">
             <button class="chip lv ${l.notify_yellow ? 'on' : ''}" data-lv="notify_yellow" aria-label="Жёлтая тревога" title="Жёлтая тревога">${dot('yellow')}</button>
@@ -361,5 +414,18 @@ export default {
         t = setTimeout(() => { if (document.body.contains(svg)) { loadState().then(drawMine); } }, 800);
       })
       .subscribe();
+
+    // Realtime на телефоне засыпает в фоне — поэтому ещё и опрос каждые 20 сек, и сразу при возврате в приложение.
+    // Длительности пересчитываются каждые 15 сек без запросов к серверу.
+    const alive = () => document.body.contains(svg);
+    const refresh = () => { if (alive() && !document.hidden) loadState().then(drawMine); };
+    const poll = setInterval(() => (alive() ? refresh() : clearInterval(poll)), 20000);
+    const tick = setInterval(() => {
+      if (!alive()) return clearInterval(tick);
+      drawUpd(); drawStatus();
+      if (ui.nowOpen) drawNow();
+    }, 15000);
+    const onVis = () => (alive() ? refresh() : document.removeEventListener('visibilitychange', onVis));
+    document.addEventListener('visibilitychange', onVis);
   },
 };

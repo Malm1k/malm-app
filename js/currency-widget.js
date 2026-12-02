@@ -1,16 +1,29 @@
 // Виджет курсов на главной: USD и EUR (НБУ + покупка/продажа Monobank).
 // По нажатию открывается панель: курсы всех валют НБУ с поиском и валютный калькулятор.
 import { icon } from './icons.js';
-import { nbuRates, monoRates, RU_NAMES, fmtRate, flagImg } from './rates.js';
+import { nbuRates, nbuTomorrow, monoRates, RU_NAMES, fmtRate, flagImg } from './rates.js';
 import { esc } from './ui.js';
 
 const POPULAR = ['USD', 'EUR', 'PLN', 'GBP', 'CHF', 'CZK', 'CAD', 'TRY'];
 
+// «На завтра: $ 45,30 ↑ · € 49,02 ↓» — когда НБУ уже объявил курс на следующий день
+function tomorrowNote(by, next) {
+  if (!next) return '';
+  const nb = Object.fromEntries(next.map((r) => [r.cc, r]));
+  const part = (cc, sign) => {
+    const a = by[cc]?.rate, b = nb[cc]?.rate;
+    if (!a || !b) return '';
+    const arrow = b > a + 0.0049 ? '<span class="up">↑</span>' : b < a - 0.0049 ? '<span class="down">↓</span>' : '';
+    return `${sign} ${fmtRate(b)}${arrow}`;
+  };
+  return `<br>НБУ на завтра (${esc(next[0].date)}): ${[part('USD', '$'), part('EUR', '€')].filter(Boolean).join(' · ')}`;
+}
+
 export async function renderCurrencyWidget(box) {
   box.innerHTML = `<div class="fx-widget"><div class="fx-cell muted">Курс валют…</div></div>`;
-  let nbu, mono;
+  let nbu, mono, next;
   try {
-    [nbu, mono] = await Promise.all([nbuRates(), monoRates()]);
+    [nbu, mono, next] = await Promise.all([nbuRates(), monoRates(), nbuTomorrow()]);
   } catch (e) {
     box.innerHTML = `<div class="fx-widget"><div class="fx-cell muted">${esc(e.message)}</div></div>`;
     return;
@@ -29,7 +42,7 @@ export async function renderCurrencyWidget(box) {
       ${cell('USD')}${cell('EUR')}
       <div class="fx-more">${icon('chevron')}</div>
     </button>
-    <div class="muted small fx-note">НБУ на ${esc(by.USD?.date || '')}${mono ? ' · покупка / продажа: Monobank' : ''} · нажми для всех валют и калькулятора</div>`;
+    <div class="muted small fx-note">НБУ сегодня, ${esc(by.USD?.date || '')}${mono ? ' · покупка / продажа: Monobank' : ''}${tomorrowNote(by, next)}</div>`;
   box.querySelector('.fx-widget').addEventListener('click', () => openSheet(nbu, mono));
 }
 

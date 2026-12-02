@@ -48,8 +48,13 @@ async function ensureVapid(secrets: Record<string, string>) {
 // ---------------------------------------------------------------- отправка push
 type Payload = { title: string; body?: string; url?: string; tag?: string };
 
+// Без эмодзи: Siri в AirPods зачитывает их вслух («красный круг…»), а на часах они лишние
+const clean = (t?: string) =>
+  t?.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{1F1E6}-\u{1F1FF}]/gu, '').replace(/\s{2,}/g, ' ').replace(/^[\s:·-]+/, '').trim();
+
 async function pushToUsers(userIds: string[], payload: Payload) {
   if (!userIds.length) return 0;
+  payload = { ...payload, title: clean(payload.title) || 'MALM', body: clean(payload.body) };
   const { data: subs } = await sb.from('push_subscriptions').select('*').in('user_id', [...new Set(userIds)]);
   let sent = 0;
   await Promise.all((subs ?? []).map(async (s) => {
@@ -95,7 +100,7 @@ const THREAT_RU: Record<string, string> = {
 
 type Row = {
   location_uid: string; key: string; title: string; location_type: string; oblast_uid: string | null;
-  level: string | null; threats: string[]; changed_at?: string;
+  level: string | null; threats: string[]; changed_at?: string; started_at?: string | null;
 };
 
 // Ключ места: область/Киев/Севастополь — их uid, остальное — "<uid области>|<название>"
@@ -125,13 +130,15 @@ async function pollAlerts() {
     const oblastUid = isOblast ? null : (OBLASTS[a.location_oblast] ?? null);
     const type = isOblast ? 'oblast' : a.location_type;
     const threats = (a.threats ?? []).map((t: { threat_type: string }) => t.threat_type);
+    const started = a.started_at ? new Date(a.started_at).toISOString() : null;   // когда началась тревога
     const prev = now.get(uid);
     if (prev) {
       if (RANK[level] > RANK[prev.level!]) prev.level = level;
       prev.threats = [...new Set([...prev.threats, ...threats])];
+      if (started && (!prev.started_at || started < prev.started_at)) prev.started_at = started;
     } else {
       now.set(uid, { location_uid: uid, key: placeKey(a.location_title, type, oblastUid, uid), title: a.location_title,
-        location_type: type, oblast_uid: oblastUid, level, threats });
+        location_type: type, oblast_uid: oblastUid, level, threats, started_at: started });
     }
   }
 
@@ -148,17 +155,22 @@ async function pollAlerts() {
 
   for (const [uid, r] of now) {
     const old = before.get(uid);
-    if (!old || old.level !== r.level || !same(old.threats, r.threats) || !hasKey.has(uid)) upserts.push({ ...r, changed_at: old && old.level === r.level ? old.changed_at : ts });
+    const sameStart = +new Date(old?.started_at ?? 0) === +new Date(r.started_at ?? 0);
+    if (!old || old.level !== r.level || !same(old.threats, r.threats) || !hasKey.has(uid) || !sameStart) {
+      upserts.push({ ...r, started_at: r.started_at ?? (old?.level ? old.started_at : ts) ?? ts, changed_at: old && old.level === r.level ? old.changed_at : ts });
+    }
   }
   for (const [uid, old] of before) {
     if (now.has(uid) || !old.level) continue;
-    if (old.location_type === 'oblast' || OBLASTS[old.title]) upserts.push({ ...old, level: null, threats: [], changed_at: ts });
+    if (old.location_type === 'oblast' || OBLASTS[old.title]) upserts.push({ ...old, level: null, threats: [], started_at: null, changed_at: ts });
     else deletes.push(uid);
   }
   for (const [title, uid] of Object.entries(OBLASTS)) {
     if (!now.has(uid) && !before.has(uid)) upserts.push({ location_uid: uid, key: uid, title, location_type: 'oblast', oblast_uid: null, level: null, threats: [], changed_at: ts });
   }
   if (upserts.length) await sb.from('alert_state').upsert(upserts);
+  // Отметка «сервер проверил тревоги» — приложение показывает, насколько свежие данные
+  await sb.from('app_config').upsert({ key: 'alerts_polled_at', value: ts });
   if (deletes.length) await sb.from('alert_state').delete().in('location_uid', deletes);
   if (bootstrap) return { active: now.size, bootstrap: true };
 
@@ -206,19 +218,19 @@ function alertText(title: string, from: string | null, to: string | null, threat
   const danger = threats.some((t) => DANGER.has(t));
   const tl = threatLine(threats);
   if (to === 'red') {
-    const head = danger ? '🚨 ОСОБО ОПАСНО' : (from === 'yellow' ? '🔴 Уровень повышен' : '🔴 Тревога');
+    const head = danger ? 'ОСОБО ОПАСНО' : (from === 'yellow' ? 'Красная тревога, уровень повышен' : 'Красная тревога');
     return { title: `${head}: ${place}`, body: `${tl || 'Красный уровень — ракетная или комбинированная угроза.'} Немедленно в укрытие!`.trim(), tag, url };
   }
   if (to === 'yellow') {
-    const head = from === 'red' ? '🟡 Уровень снижен' : '🟡 Тревога';
+    const head = from === 'red' ? 'Жёлтая тревога, уровень снижен' : 'Жёлтая тревога';
     return { title: `${head}: ${place}`, body: tl || 'Жёлтый уровень — угроза ударных дронов.', tag, url };
   }
-  return { title: `🟢 Отбой: ${place}`, body: 'Тревога закончилась.', tag, url };
+  return { title: `Отбой тревоги: ${place}`, body: 'Тревога закончилась.', tag, url };
 }
 
 function dangerText(title: string, newDanger: string[]): Payload {
   return {
-    title: `🚨 ОСОБО ОПАСНО: ${ruPlace(title)}`,
+    title: `ОСОБО ОПАСНО: ${ruPlace(title)}`,
     body: `Добавилась угроза: ${newDanger.map((x) => THREAT_RU[x]).join(', ')}. Немедленно в укрытие!`,
     tag: `alert-${title}`, url: './#/war',
   };
@@ -306,7 +318,7 @@ async function tickReminders() {
     else if (mins < -1) body = `Просрочено · было в ${fmtTime(r.due_at)}`;
     else body = 'Сейчас';
     if (r.note) body += `\n${r.note}`;
-    pushed += await pushToUsers([r.user_id], { title: `⏰ ${r.title}`, body, tag: `rem-${r.id}`, url: './#/reminders' });
+    pushed += await pushToUsers([r.user_id], { title: `Напоминание: ${r.title}`, body, tag: `rem-${r.id}`, url: './#/reminders' });
     const next = computeNext(r, nowTs);
     await sb.from('reminders').update({ last_fired_at: new Date(nowTs).toISOString(), ...next }).eq('id', r.id);
   }
@@ -368,9 +380,9 @@ async function cryptoDigest() {
       .sort((a: { price_change_percentage_24h: number }, b: { price_change_percentage_24h: number }) =>
         Math.abs(b.price_change_percentage_24h ?? 0) - Math.abs(a.price_change_percentage_24h ?? 0))
       .slice(0, 5).map((c: { id: string }) => line(c.id));
-    const body = [head, [line('bitcoin'), line('ethereum')].filter(Boolean).join(' · '), movers.length ? '⭐ ' + movers.join(' · ') : '']
+    const body = [head, [line('bitcoin'), line('ethereum')].filter(Boolean).join(' · '), movers.length ? 'Избранное: ' + movers.join(' · ') : '']
       .filter(Boolean).join('\n');
-    sent += await pushToUsers([p.user_id], { title: '☀️ Крипта: утренняя сводка', body, tag: 'crypto-digest', url: './#/crypto' });
+    sent += await pushToUsers([p.user_id], { title: 'Крипта: утренняя сводка', body, tag: 'crypto-digest', url: './#/crypto' });
     await sb.from('crypto_prefs').update({ last_digest: date }).eq('user_id', p.user_id);
   }
   return sent;
@@ -496,7 +508,7 @@ Deno.serve(async (req) => {
       if (!user) return json({ error: 'unauthorized' }, 401);
       const body = await req.json().catch(() => ({}));
       if (body.action === 'test') {
-        const n = await pushToUsers([user.id], { title: '✅ MALM', body: 'Уведомления работают!', tag: 'test', url: './' });
+        const n = await pushToUsers([user.id], { title: 'MALM', body: 'Уведомления работают!', tag: 'test', url: './' });
         return json({ sent: n });
       }
       return json({ vapid_public: secrets.vapid_public });

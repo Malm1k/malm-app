@@ -180,13 +180,13 @@ export default {
       ].filter(([, g]) => g.length);
       const done = live.filter((r) => r.done);
 
-      listEl.innerHTML = (groups.length ? groups.map(([name, g]) => `
+      listEl.innerHTML = `<div class="list-head"><span class="group-title">Мои напоминания</span>${trashButton(items)}</div>`
+        + (groups.length ? groups.map(([name, g]) => `
           <div class="group-title ${name === 'Просрочено' ? 'down' : ''}">${name}</div>
           <div class="card rem-list">${g.map(row).join('')}</div>`).join('')
         : '<div class="card"><p class="muted">Напоминаний нет. Создай первое выше</p></div>')
         + (done.length ? `<button class="secondary sm" id="show-done" style="margin:4px 0 12px">${showDone ? 'Скрыть' : 'Показать'} выполненные (${done.length})</button>
-          ${showDone ? `<div class="card rem-list">${done.map(row).join('')}</div>` : ''}` : '')
-        + trashButton(items);
+          ${showDone ? `<div class="card rem-list">${done.map(row).join('')}</div>` : ''}` : '');
     }
 
     function row(r) {

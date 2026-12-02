@@ -36,7 +36,7 @@ export async function openRoomSheet(db) {
         <div class="sheet-head"><h2>MalmDrop Open</h2>
           <button class="icon-btn" data-close aria-label="Закрыть">${icon('x')}</button></div>
         <p class="muted small">Отдельная страница без регистрации. Дай ссылку другу: он кладёт туда файлы или текст,
-          ты забираешь — или наоборот. Файлы хранятся 3 дня, до 50 МБ каждый.</p>
+          ты забираешь — или наоборот. Файлы хранятся 3 дня, до 200 МБ каждый.</p>
         <div class="open-link"><span>${esc(url)}</span></div>
         <div class="btn-row">
           <button data-copy>${icon('copy')} Копировать ссылку</button>
