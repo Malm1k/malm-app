@@ -10,7 +10,7 @@ const tabbar = document.getElementById('tabbar');
 function renderTabbar() {
   tabbar.innerHTML = modules
     .filter((m) => m.inTabbar !== false)
-    .map((m) => `<a href="#/${m.id}" data-id="${m.id}"><span class="ico">${m.icon}</span>${m.title}</a>`)
+    .map((m) => `<a href="#/${m.id}" data-id="${m.id}"><span class="ico">${m.icon}</span>${m.tab || m.title}</a>`)
     .join('');
 }
 

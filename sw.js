@@ -1,7 +1,7 @@
 // Service worker MALM.
 // При каждом изменении файлов приложения увеличивай CACHE_VERSION,
 // чтобы на телефонах подтянулась новая версия.
-const CACHE_VERSION = 'malm-v0.5.2';
+const CACHE_VERSION = 'malm-v0.6.0';
 
 const ASSETS = [
   './',
@@ -12,6 +12,11 @@ const ASSETS = [
   './js/config.js',
   './js/db.js',
   './js/install.js',
+  './js/push.js',
+  './js/rates.js',
+  './js/schedule.js',
+  './js/modules/reminders.js',
+  './js/currency-widget.js',
   './js/ui.js',
   './js/auth.js',
   './js/data/ukraine-map.js',
@@ -55,4 +60,31 @@ self.addEventListener('fetch', (event) => {
       })
       .catch(() => caches.match(req).then((hit) => hit || caches.match('./index.html')))
   );
+});
+
+// ---------- Push-уведомления (отправляет серверная функция malm-tick) ----------
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch { data = { title: 'MALM', body: event.data?.text() }; }
+  event.waitUntil(self.registration.showNotification(data.title || 'MALM', {
+    body: data.body || '',
+    tag: data.tag,
+    renotify: Boolean(data.tag),
+    icon: './icons/icon-192-v2.png',
+    badge: './icons/icon-192-v2.png',
+    data: { url: data.url || './' },
+  }));
+});
+
+// Нажатие на уведомление — открыть приложение на нужной вкладке
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = new URL(event.notification.data?.url || './', self.registration.scope).href;
+  event.waitUntil((async () => {
+    const all = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const c of all) {
+      if (c.url.startsWith(self.registration.scope)) { await c.focus(); return c.navigate(url); }
+    }
+    return clients.openWindow(url);
+  })());
 });

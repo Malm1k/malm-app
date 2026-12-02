@@ -2,6 +2,7 @@
 import { getDb } from '../db.js';
 import { getUser, renderLogin } from '../auth.js';
 import { esc, timeAgo, toast } from '../ui.js';
+import { renderCurrencyWidget } from '../currency-widget.js';
 
 let channel = null;
 
@@ -10,11 +11,14 @@ export default {
   title: 'Задачи',
   icon: '✓',
   async render(el) {
+    el.innerHTML = '<div id="fx"></div><div id="tasks-root"></div>';
+    renderCurrencyWidget(el.querySelector('#fx'));
+    const root = el.querySelector('#tasks-root');
     const user = await getUser();
-    if (!user) return renderLogin(el, () => this.render(el), 'Войди, чтобы видеть задачи');
+    if (!user) return renderLogin(root, () => this.render(el), 'Войди, чтобы видеть задачи');
     const db = await getDb();
 
-    el.innerHTML = `
+    root.innerHTML = `
       <div class="card">
         <form id="task-form" class="stack">
           <input name="title" placeholder="Новая задача…" autocomplete="off" required>
@@ -27,13 +31,13 @@ export default {
       </div>
       <div id="tasks"></div>`;
 
-    const form = el.querySelector('#task-form');
-    const listEl = el.querySelector('#tasks');
+    const form = root.querySelector('#task-form');
+    const listEl = root.querySelector('#tasks');
     let tasks = [];
     let editing = null;
     let showDone = false;
 
-    el.querySelector('#toggle-desc').addEventListener('click', (e) => {
+    root.querySelector('#toggle-desc').addEventListener('click', (e) => {
       form.description.hidden = !form.description.hidden;
       e.target.textContent = form.description.hidden ? '+ Описание' : '− Описание';
       if (!form.description.hidden) form.description.focus();

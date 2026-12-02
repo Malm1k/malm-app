@@ -36,6 +36,13 @@ js/data/ukraine-map.js  — контуры областей (SVG), uid = id об
 js/modules/war.js       — «Война»: карта тревог, активные тревоги, выбор областей для push
 js/modules/home.js      — «Задачи» (главная): задачи с описанием, выполнено/удалить (таблица tasks, Realtime)
 js/modules/crypto.js    — «Крипта»: рынок монет CoinGecko (без ключа, кэш 60 с), поиск, #/crypto/<id> — график (lightweight-charts)
+js/modules/reminders.js — «Напоминания»: время/пресеты, повтор, несколько уведомлений заранее (offsets),
+                          «настойчиво» (nag_minutes), отложить. Поле next_fire_at → сервер шлёт push
+js/schedule.js          — расчёт повторов/next_fire_at по Europe/Kyiv (КОПИЯ логики из malm-tick — держать в синхроне)
+js/push.js              — подписка на Web Push, renderPushCard(box), testPush()
+js/rates.js             — курсы: НБУ (все валюты, кэш 1 ч) + Monobank (USD/EUR покупка/продажа, кэш 5 мин)
+js/currency-widget.js   — виджет курсов на главной + панель «все валюты + калькулятор»
+supabase/functions/malm-tick/index.ts — серверная функция (см. «Сервер» ниже)
 js/modules/malmdrop.js  — «MalmDrop»: текст/файлы между устройствами (таблица drops + бакет drops).
                           Файлы > 45 МБ режутся на части (.partN, колонка chunks), лимит 500 МБ на файл, хранение 7 дней
 supabase/migrations/    — SQL-схема базы
@@ -77,6 +84,16 @@ icons/                  — иконки приложения
   чтобы схема была видна любой нейросети.
 - После изменений кратко допиши пункт в раздел «Журнал» ниже.
 
+## Сервер (Supabase Edge Function `malm-tick`)
+- Код: `supabase/functions/malm-tick/index.ts`. Деплой: Supabase → Edge Functions → malm-tick → Code
+  (вставить код и Deploy). **Verify JWT выключен** — функция сама проверяет `x-cron-secret` или токен пользователя.
+- Вызывается pg_cron каждые 20 с (`cron.schedule('malm-tick', '20 seconds', …net.http_post…)`).
+- Делает: опрос тревог → `alert_state` + push; срабатывание `reminders` (next_fire_at <= now) → push.
+- Секреты: `ALERTS_TOKEN` — в Edge Functions → Secrets. VAPID-ключи генерируются сами при первом запуске
+  (`app_secrets`, публичный — в `app_config`). Таблицы для service_role выдаются явно (GRANT), т.к.
+  автоматическая выдача прав на новые таблицы в проекте выключена — **при создании новой таблицы делай GRANT и для service_role**.
+- Push в iOS работает только в установленном приложении (PWA), разрешение — только по нажатию кнопки.
+
 ## Тревоги (alerts.in.ua)
 - Источник — API alerts.in.ua (`https://api.alerts.in.ua`, токен). Уровни: `alert_level` = red | yellow.
 - **Токен никогда не попадает в код клиента/репозиторий** — только в секреты Supabase Edge Function.
@@ -90,6 +107,8 @@ icons/                  — иконки приложения
 - 0.1.0 — каркас: PWA, роутер модулей, экраны «Главная» и «Система», заготовка Supabase,
   автодеплой на GitHub Pages.
 - 0.2.0 — дизайн «жидкое стекло» в красных тонах, парящая панель вкладок, новая красная иконка.
+- 0.6.0 — push-уведомления (тревоги, напоминания), вкладка «Напоминания» с умными настройками,
+  виджет курсов USD/EUR на главной + все валюты и калькулятор; «Система» — шестерёнкой в шапке.
 - 0.5.2 — MalmDrop: превью фото в ленте; скачивание через загрузку в приложение. На iOS — 2 шага
   («Скачать» → «Сохранить ↗» = системное «Поделиться»), т.к. iOS открывает share/clipboard только сразу
   по нажатию, без await перед этим. window.open подписанной ссылки в iOS-PWA даёт пустую страницу — не использовать.

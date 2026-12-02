@@ -6,6 +6,7 @@ import { getDb } from '../db.js';
 import { getUser, renderLogin } from '../auth.js';
 import { esc, timeAgo, toast } from '../ui.js';
 import { VIEWBOX, REGIONS, CITIES } from '../data/ukraine-map.js';
+import { renderPushCard } from '../push.js';
 
 let channel = null;
 
@@ -54,7 +55,7 @@ export default {
         <h2>Уведомления</h2>
         <p>Выбери области — придёт push при начале тревоги (🟡/🔴) и при отбое 🟢.</p>
         <div id="locs" class="loc-list"></div>
-        <p class="muted small" style="margin-top:12px">Выбор отдельных громад и городов появится после подключения API alerts.in.ua.</p>
+        <div id="push" style="margin-top:14px"></div>
       </div>`;
 
     const svg = el.querySelector('.ua-map');
@@ -119,6 +120,7 @@ export default {
       else toast(cb.checked ? `Уведомления: ${cb.dataset.title}` : 'Убрано');
     });
 
+    renderPushCard(el.querySelector('#push'));
     await Promise.all([loadState(), loadLocs()]);
 
     if (channel) db.removeChannel(channel);

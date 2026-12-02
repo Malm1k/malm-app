@@ -3,12 +3,14 @@ import { APP_VERSION } from '../config.js';
 import { dbStatus } from '../db.js';
 import { getUser, signOut } from '../auth.js';
 import { esc } from '../ui.js';
+import { renderPushCard } from '../push.js';
 import { isStandalone, installHint, canPromptInstall, promptInstall } from '../install.js';
 
 export default {
   id: 'settings',
   title: 'Система',
   icon: '⚙︎',
+  inTabbar: false,   // открывается шестерёнкой в шапке
   async render(el) {
     const standalone = isStandalone();
 
@@ -22,6 +24,7 @@ export default {
         <div class="row"><span>База данных</span><span class="badge" id="db-badge">проверка…</span></div>
         <div class="row"><span>Аккаунт</span><span class="badge" id="acc">…</span></div>
       </div>
+      <div class="card"><h2>Уведомления</h2><div id="push"></div></div>
       <button class="secondary" id="logout" style="display:none;margin-bottom:12px">Выйти из аккаунта</button>
       ${standalone ? '' : `
       <div class="card">
@@ -47,6 +50,8 @@ export default {
     }
 
     const user = await getUser();
+    if (user) renderPushCard(el.querySelector('#push'));
+    else el.querySelector('#push').innerHTML = '<p>Войди в аккаунт, чтобы включить уведомления.</p>';
     el.querySelector('#acc').textContent = user ? user.email : 'не выполнен вход';
     if (user) {
       const lo = el.querySelector('#logout');
