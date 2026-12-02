@@ -3,25 +3,29 @@
    Все панели используют класс .glass или переменные ниже. */
 
 :root {
-  --bg: #120608;
+  --bg: #0f0507;
   --text: #fff5f5;
-  --muted: rgba(255, 235, 235, 0.62);
+  --muted: rgba(255, 228, 230, 0.6);
   --accent: #ff3b4e;
-  --accent-2: #ff7a59;
+  --accent-2: #ff6b7d;
 
-  --glass-bg: rgba(255, 255, 255, 0.08);
-  --glass-bg-strong: rgba(255, 255, 255, 0.14);
-  --glass-border: rgba(255, 255, 255, 0.18);
-  --glass-hl: rgba(255, 255, 255, 0.45);
-  --glass-shadow: 0 10px 40px rgba(0, 0, 0, 0.35);
-  --glass-blur: blur(28px) saturate(180%);
+  /* Карточки — тёмное тонированное стекло (без backdrop-filter: так нет пересвета и глюков отрисовки) */
+  --card-bg: rgba(30, 11, 15, 0.74);
+  --glass-bg: rgba(255, 255, 255, 0.05);
+  --glass-bg-strong: rgba(255, 255, 255, 0.09);
+  --glass-border: rgba(255, 255, 255, 0.09);
+  --glass-hl: rgba(255, 255, 255, 0.12);
+  --glass-shadow: 0 10px 34px rgba(0, 0, 0, 0.4);
+  --glass-blur: blur(24px) saturate(150%);
+  --bar-bg: rgba(18, 6, 9, 0.72);   /* шапка, панель вкладок, нижние панели — с размытием */
 
-  --blob-1: #d4142f;
-  --blob-2: #c4521f;
-  --blob-3: #7a0d27;
-  --field-bg: rgba(0, 0, 0, 0.28);
+  /* Фон: только красно-бордовые тона */
+  --blob-1: #a3112a;
+  --blob-2: #5c0a1c;
+  --blob-3: #7d0e24;
+  --field-bg: rgba(0, 0, 0, 0.34);
 
-  --radius: 26px;
+  --radius: 24px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   color-scheme: dark;
@@ -29,19 +33,22 @@
 
 @media (prefers-color-scheme: light) {
   :root {
-    --bg: #fff1f1;
+    --bg: #fbeff0;
     --text: #2a0a0f;
     --muted: rgba(60, 15, 22, 0.6);
-    --accent: #e0182f;
-    --glass-bg: rgba(255, 255, 255, 0.42);
-    --glass-bg-strong: rgba(255, 255, 255, 0.6);
-    --glass-border: rgba(255, 255, 255, 0.75);
-    --glass-hl: rgba(255, 255, 255, 0.95);
-    --glass-shadow: 0 10px 40px rgba(160, 20, 40, 0.16);
-    --blob-1: #ff6b7a;
-    --blob-2: #ffb08a;
-    --blob-3: #ff4d6d;
-    --field-bg: rgba(255, 255, 255, 0.65);
+    --accent: #d91a30;
+    --accent-2: #ef4a5d;
+    --card-bg: rgba(255, 255, 255, 0.78);
+    --glass-bg: rgba(120, 20, 35, 0.05);
+    --glass-bg-strong: rgba(120, 20, 35, 0.09);
+    --glass-border: rgba(120, 20, 35, 0.12);
+    --glass-hl: rgba(255, 255, 255, 0.9);
+    --glass-shadow: 0 8px 28px rgba(140, 20, 40, 0.12);
+    --bar-bg: rgba(255, 245, 246, 0.78);
+    --blob-1: #ff9aa6;
+    --blob-2: #f7c3c9;
+    --blob-3: #ff8193;
+    --field-bg: rgba(255, 255, 255, 0.9);
     color-scheme: light;
   }
 }
@@ -67,60 +74,46 @@ body {
   position: relative;
 }
 
-/* Цветной «жидкий» фон — без него стеклу нечего преломлять */
+/* Фон — мягкие красно-бордовые пятна */
 body::before {
   content: "";
   position: fixed;
   inset: -20%;
   z-index: -1;
   background:
-    radial-gradient(40% 35% at 15% 10%, var(--blob-1) 0%, transparent 70%),
-    radial-gradient(35% 30% at 90% 30%, var(--blob-2) 0%, transparent 70%),
-    radial-gradient(45% 40% at 40% 95%, var(--blob-3) 0%, transparent 70%),
+    radial-gradient(38% 32% at 12% 8%, var(--blob-1) 0%, transparent 70%),
+    radial-gradient(36% 34% at 92% 35%, var(--blob-2) 0%, transparent 70%),
+    radial-gradient(45% 38% at 45% 98%, var(--blob-3) 0%, transparent 70%),
     var(--bg);
-  filter: blur(30px);
-  opacity: 0.75;
-  animation: drift 24s ease-in-out infinite alternate;
+  filter: blur(40px);
+  opacity: 0.7;
+  animation: drift 30s ease-in-out infinite alternate;
 }
 
 @keyframes drift {
   0%   { transform: translate3d(0, 0, 0) scale(1); }
-  50%  { transform: translate3d(3%, -2%, 0) scale(1.05); }
-  100% { transform: translate3d(-3%, 2%, 0) scale(1.02); }
+  50%  { transform: translate3d(2%, -2%, 0) scale(1.04); }
+  100% { transform: translate3d(-2%, 2%, 0) scale(1.02); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   body::before { animation: none; }
 }
 
-/* ---------- Стеклянная поверхность ---------- */
-.glass, .card, .topbar, .tabbar {
+/* ---------- Поверхности ---------- */
+.glass, .card {
   position: relative;
-  background: var(--glass-bg);
+  background: var(--card-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-hl), var(--glass-shadow);
+}
+/* Панели поверх контента — настоящее размытое стекло */
+.topbar, .tabbar, .sheet, .toast, .offline-bar {
+  background: var(--bar-bg);
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border);
-  box-shadow:
-    inset 0 1px 0 var(--glass-hl),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.06),
-    var(--glass-shadow);
-}
-
-/* Блик: светлый «изгиб» стекла сверху */
-.glass::before, .card::before, .tabbar::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background: linear-gradient(
-    160deg,
-    rgba(255, 255, 255, 0.28) 0%,
-    rgba(255, 255, 255, 0.06) 28%,
-    rgba(255, 255, 255, 0) 55%,
-    rgba(255, 255, 255, 0.05) 100%
-  );
-  mix-blend-mode: overlay;
+  box-shadow: inset 0 1px 0 var(--glass-hl), var(--glass-shadow);
 }
 
 /* ---------- Шапка ---------- */
@@ -128,16 +121,13 @@ body::before {
   position: sticky;
   top: 0;
   z-index: 10;
+  border-radius: 0;
   padding: calc(var(--safe-top) + 14px) 22px 14px;
   border-width: 0 0 1px;
   border-radius: 0;
   box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.06);
 }
 
-.topbar::after {   /* фон шапки продолжается вверх — край не виден при оттягивании */
-  content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 400px;
-  background: inherit; backdrop-filter: inherit; -webkit-backdrop-filter: inherit;
-}
 .topbar h1 {
   margin: 0;
   font-size: 28px;
@@ -208,10 +198,8 @@ button, .btn {
   cursor: pointer;
   background: linear-gradient(180deg, rgba(255, 90, 105, 0.95), rgba(214, 16, 44, 0.95));
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.55),
-    0 8px 24px rgba(230, 20, 50, 0.4);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    0 6px 18px rgba(200, 16, 46, 0.32);
   transition: transform 0.15s ease, filter 0.15s ease;
 }
 button:active, .btn:active { transform: scale(0.96); filter: brightness(1.1); }
@@ -228,8 +216,6 @@ input, textarea {
   font: inherit;
   color: var(--text);
   background: var(--field-bg);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border);
   border-radius: 16px;
   padding: 13px 16px;
@@ -292,7 +278,6 @@ select { background: var(--field-bg) !important; }
     margin: 0;
     padding: 28px max(24px, calc((100vw - var(--content)) / 2)) 48px calc(var(--col-left) + 16px);
   }
-  .sheet { background: color-mix(in srgb, var(--bg) 94%, transparent); }
   /* Война: карта слева, остальное справа */
   .war-layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(320px, 1fr); gap: 16px; align-items: start; }
   .war-layout > .col { display: flex; flex-direction: column; }
@@ -538,7 +523,7 @@ input[type="datetime-local"] { min-height: 46px; }
 .sheet {
   width: min(100%, 640px); max-height: 88dvh; overflow-y: auto; -webkit-overflow-scrolling: touch;
   border-radius: 28px 28px 0 0; padding: 10px 16px calc(var(--safe-bottom) + 20px);
-  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
   transform: translateY(30px); transition: transform .25s ease;
 }
 .sheet-backdrop.open .sheet { transform: none; }
@@ -647,6 +632,38 @@ input[type="datetime-local"] { min-height: 46px; }
 button.danger-fill { background: linear-gradient(180deg, #ff4d5e, #c8102e); }
 .sheet.confirm p { color: var(--muted); }
 /* Карточки внутри нижней панели — без второго слоя стекла (иначе пересвет) */
-.sheet .card { background: var(--field-bg); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; }
-.sheet .card::before { display: none; }
+.sheet .card { background: var(--field-bg); box-shadow: none; }
 .usage-row button { white-space: nowrap; flex: none; }
+
+/* ---------- Иконки ---------- */
+.i { width: 1.1em; height: 1.1em; vertical-align: -0.18em; flex: none; }
+button .i, a.btn .i { margin-right: 2px; }
+.tabbar a .ico { display: grid; place-items: center; height: 24px; }
+.tabbar a .ico .i { width: 22px; height: 22px; }
+.icon-btn .i { width: 18px; height: 18px; vertical-align: middle; margin: 0; }
+.top-actions { display: flex; gap: 10px; }
+.gear { cursor: pointer; padding: 0; color: var(--muted); }
+.gear .i { width: 20px; height: 20px; margin: 0; }
+.gear:hover { color: var(--text); }
+.chev { display: inline-grid; place-items: center; }
+.chev .i { width: 22px; height: 22px; }
+.chev.sm .i { width: 18px; height: 18px; }
+.fx-more .i { width: 24px; height: 24px; }
+.star .i { width: 20px; height: 20px; margin: 0; }
+.star.big .i { width: 28px; height: 28px; }
+.star.on .i, .i.fill { fill: #ffc400; stroke: #ffc400; }
+.group-title .i { vertical-align: -3px; }
+.rem-badges .i { width: 13px; height: 13px; vertical-align: -2px; }
+.drop-file .i { color: var(--muted); }
+.danger-line { display: inline-flex; align-items: center; gap: 6px; }
+.task .check .i, .rem .check .i { width: 15px; height: 15px; margin: 0; }
+.switch-row .i { color: #ffc400; }
+/* Точки уровня тревоги вместо эмодзи */
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; flex: none; }
+.dot.red { background: #ff3b4e; box-shadow: 0 0 0 3px rgba(255, 59, 78, 0.18); }
+.dot.yellow { background: #ffc400; box-shadow: 0 0 0 3px rgba(255, 196, 0, 0.18); }
+.dot.ok { background: #3ddc84; box-shadow: 0 0 0 3px rgba(61, 220, 132, 0.18); }
+.dot.none { background: var(--muted); }
+.chip.lv .dot { margin: 0; }
+.my-name > span:first-child { display: inline-flex; align-items: center; }
+.flag-txt { display: inline-grid; place-items: center; font-size: 10px; font-weight: 800; color: var(--text); background: var(--glass-bg-strong); }

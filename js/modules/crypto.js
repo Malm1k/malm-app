@@ -2,6 +2,7 @@
 // Данные: публичный API CoinGecko (без ключа, CORS разрешён). Лимит небольшой (~раз в несколько секунд),
 // поэтому ответы кэшируются на 60 с. Графики — lightweight-charts (TradingView, Apache-2.0).
 // Маршруты: #/crypto — список, #/crypto/<coin-id> — монета.
+import { icon, dot } from '../icons.js';
 import { esc, toast } from '../ui.js';
 import { getDb } from '../db.js';
 import { getUser } from '../auth.js';
@@ -68,10 +69,10 @@ async function renderOverview(box) {
     </div>
     <div class="ov-digest">
       <label class="switch-row"><input type="checkbox" id="dg" ${prefs.digest_enabled ? 'checked' : ''}>
-        <span>☀️ Утренняя сводка push</span></label>
+        <span>${icon('sun')} Утренняя сводка push</span></label>
       <select id="dg-h" ${prefs.digest_enabled ? '' : 'disabled'}>${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === prefs.digest_hour ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select>
     </div>
-    <p class="muted small" style="margin:4px 0 0">Рынок, BTC/ETH, страх и жадность и самые сильные движения среди ⭐ избранных.</p>`;
+    <p class="muted small" style="margin:4px 0 0">Рынок, BTC/ETH, страх и жадность и самые сильные движения среди избранных.</p>`;
   box.querySelector('#dg').addEventListener('change', (e) => {
     box.querySelector('#dg-h').disabled = !e.target.checked;
     savePrefs({ digest_enabled: e.target.checked });
@@ -179,7 +180,7 @@ function curSwitch() {
 export default {
   id: 'crypto',
   title: 'Крипта',
-  icon: '₿',
+  icon: icon('coin'),
   async render(el) {
     clearInterval(refreshTimer);
     chart?.remove();
@@ -221,7 +222,7 @@ async function renderList(el) {
     try {
       const data = await api(`/coins/markets?vs_currency=${getCur()}&ids=${ids.join(',')}&per_page=250&sparkline=true&price_change_percentage=24h`);
       data.sort((a, b) => (a.market_cap_rank ?? 1e9) - (b.market_cap_rank ?? 1e9));
-      favBox.innerHTML = `<div class="group-title" style="margin:6px 4px">⭐ Избранное</div>` + data.map(rowHtml).join('');
+      favBox.innerHTML = `<div class="group-title" style="margin:6px 4px">${icon('star','fill')} Избранное</div>` + data.map(rowHtml).join('');
       favBox.hidden = false;
     } catch { /* лимит — покажем позже */ }
   }
@@ -234,7 +235,7 @@ async function renderList(el) {
       ${sparkline(c.sparkline_in_7d?.price)}
       <span class="coin-price"><b>${money(c.current_price)}</b>
         <span class="small ${pctClass(c.price_change_percentage_24h)}">${pct(c.price_change_percentage_24h)}</span></span>
-      <button class="star ${isFav(c.id) ? 'on' : ''}" data-fav="${esc(c.id)}" aria-label="В избранное">${isFav(c.id) ? '★' : '☆'}</button>
+      <button class="star ${isFav(c.id) ? 'on' : ''}" data-fav="${esc(c.id)}" aria-label="В избранное">${icon('star')}</button>
     </a>`;
 
   // ⭐ без перехода на страницу монеты
@@ -244,7 +245,7 @@ async function renderList(el) {
     e.preventDefault();
     e.stopPropagation();
     const on = await toggleFav(b.dataset.fav);
-    el.querySelectorAll(`[data-fav="${CSS.escape(b.dataset.fav)}"]`).forEach((x) => { x.classList.toggle('on', on); x.textContent = on ? '★' : '☆'; });
+    el.querySelectorAll(`[data-fav="${CSS.escape(b.dataset.fav)}"]`).forEach((x) => { x.classList.toggle('on', on); });
     drawFavs();
   };
   listEl.addEventListener('click', onStar);
@@ -377,7 +378,7 @@ async function renderCoin(el, id) {
       <img src="${esc(coin.image?.large)}" alt="" width="44" height="44">
       <div><h2>${esc(coin.name)} <span class="muted">${esc(coin.symbol.toUpperCase())}</span></h2>
         <span class="muted small">#${coin.market_cap_rank ?? '—'} по капитализации</span></div>
-      <button class="star big ${isFav(id) ? 'on' : ''}" data-fav="${esc(id)}" aria-label="В избранное">${isFav(id) ? '★' : '☆'}</button>
+      <button class="star big ${isFav(id) ? 'on' : ''}" data-fav="${esc(id)}" aria-label="В избранное">${icon('star')}</button>
     </div>
     <div class="coin-big">${money(m.current_price?.[cur])}
       <span class="${pctClass(ch)}">${pct(ch)} <span class="muted small">за 24ч</span></span></div>`;
@@ -385,7 +386,6 @@ async function renderCoin(el, id) {
   el.querySelector('#coin-head [data-fav]').addEventListener('click', async (e) => {
     const on = await toggleFav(id);
     e.currentTarget.classList.toggle('on', on);
-    e.currentTarget.textContent = on ? '★' : '☆';
     toast(on ? 'Добавлено в избранное' : 'Убрано из избранного');
   });
 

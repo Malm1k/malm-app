@@ -5,6 +5,7 @@
 //  • «настойчивый» режим — повторять каждые N минут, пока не отмечу;
 //  • отложить на 10 мин / 1 час / завтра утром.
 // Push отправляет сервер (malm-tick) по полю next_fire_at. Таблица public.reminders, Realtime.
+import { icon, dot } from '../icons.js';
 import { getDb } from '../db.js';
 import { getUser, renderLogin } from '../auth.js';
 import { esc, toast } from '../ui.js';
@@ -47,7 +48,7 @@ export default {
   id: 'reminders',
   title: 'Напоминания',
   tab: 'Напомин.',
-  icon: '⏰',
+  icon: icon('alarm'),
   async render(el) {
     const user = await getUser();
     if (!user) return renderLogin(el, () => this.render(el), 'Войди, чтобы создавать напоминания');
@@ -180,20 +181,20 @@ export default {
       listEl.innerHTML = (groups.length ? groups.map(([name, g]) => `
           <div class="group-title ${name === 'Просрочено' ? 'down' : ''}">${name}</div>
           <div class="card rem-list">${g.map(row).join('')}</div>`).join('')
-        : '<div class="card"><p class="muted">Напоминаний нет. Создай первое выше 👆</p></div>')
+        : '<div class="card"><p class="muted">Напоминаний нет. Создай первое выше</p></div>')
         + (done.length ? `<button class="secondary sm" id="show-done" style="margin:4px 0 12px">${showDone ? 'Скрыть' : 'Показать'} выполненные (${done.length})</button>
           ${showDone ? `<div class="card rem-list">${done.map(row).join('')}</div>` : ''}` : '');
     }
 
     function row(r) {
       const badges = [];
-      if (r.repeat !== 'none') badges.push(`🔁 ${REPEAT_SHORT[r.repeat]}`);
+      if (r.repeat !== 'none') badges.push(`${icon('repeat')} ${REPEAT_SHORT[r.repeat]}`);
       const pre = (r.offsets || []).filter((o) => o > 0).map((o) => (o >= 1440 ? `${o / 1440} д` : o >= 60 ? `${o / 60} ч` : `${o} мин`));
-      if (pre.length) badges.push(`🔔 за ${pre.join(', ')}`);
-      if (r.nag_minutes) badges.push(`📣 каждые ${r.nag_minutes} мин`);
+      if (pre.length) badges.push(`${icon('bell')} за ${pre.join(', ')}`);
+      if (r.nag_minutes) badges.push(`${icon('loud')} каждые ${r.nag_minutes} мин`);
       const overdue = !r.done && new Date(r.due_at) < Date.now();
       return `<div class="rem ${r.done ? 'is-done' : ''}" data-id="${r.id}">
-        <button class="check" data-act="done" aria-label="Выполнено">${r.done ? '✓' : ''}</button>
+        <button class="check" data-act="done" aria-label="Выполнено">${r.done ? icon('check') : ''}</button>
         <div class="rem-body" data-act="edit">
           <div class="task-title">${esc(r.title)}</div>
           <div class="small ${overdue ? 'down' : 'muted'}">${fmtWhen(r.due_at)}${r.next_fire_at && !r.done && !overdue && r.next_fire_at !== r.due_at ? ` · уведомление ${fmtWhen(r.next_fire_at)}` : ''}</div>
@@ -201,8 +202,8 @@ export default {
           ${badges.length ? `<div class="rem-badges">${badges.map((b) => `<span>${b}</span>`).join('')}</div>` : ''}
         </div>
         <div class="rem-actions">
-          ${r.done ? '' : '<button class="icon-btn" data-act="snooze" aria-label="Отложить">💤</button>'}
-          <button class="icon-btn" data-act="del" aria-label="Удалить">✕</button>
+          ${r.done ? '' : `<button class="icon-btn" data-act="snooze" aria-label="Отложить">${icon('moon')}</button>`}
+          <button class="icon-btn" data-act="del" aria-label="Удалить">${icon('trash')}</button>
         </div>
         <div class="snooze" hidden>
           <button class="chip" data-snz="10">10 мин</button>

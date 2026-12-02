@@ -1,4 +1,5 @@
 // Главный экран: список задач. Синхронизируется между устройствами (таблица public.tasks + Realtime).
+import { icon, dot } from '../icons.js';
 import { getDb } from '../db.js';
 import { getUser, renderLogin } from '../auth.js';
 import { esc, timeAgo, toast } from '../ui.js';
@@ -12,7 +13,7 @@ window.addEventListener('malm:synced', () => reload?.());
 export default {
   id: 'home',
   title: 'Задачи',
-  icon: '✓',
+  icon: icon('check'),
   async render(el) {
     el.innerHTML = '<div id="fx"></div><div id="tasks-root"></div>';
     renderCurrencyWidget(el.querySelector('#fx'));
@@ -42,7 +43,7 @@ export default {
 
     root.querySelector('#toggle-desc').addEventListener('click', (e) => {
       form.description.hidden = !form.description.hidden;
-      e.target.textContent = form.description.hidden ? '+ Описание' : '− Описание';
+      e.target.textContent = form.description.hidden ? '+ Описание' : '− Без описания';
       if (!form.description.hidden) form.description.focus();
     });
 
@@ -79,7 +80,7 @@ export default {
       const done = tasks.filter((t) => t.done).sort((a, b) => (b.done_at || '').localeCompare(a.done_at || ''));
       listEl.innerHTML = `
         <div class="card task-list">
-          ${open.length ? open.map(row).join('') : '<p class="muted">Активных задач нет 🎉</p>'}
+          ${open.length ? open.map(row).join('') : '<p class="muted">Активных задач нет</p>'}
         </div>
         ${done.length ? `
           <button class="secondary sm" id="show-done" style="margin:4px 0 12px">
@@ -101,13 +102,13 @@ export default {
           </div></div>`;
       }
       return `<div class="task ${t.done ? 'is-done' : ''}" data-id="${t.id}">
-        <button class="check" data-act="toggle" aria-label="${t.done ? 'Вернуть' : 'Выполнено'}">${t.done ? '✓' : ''}</button>
+        <button class="check" data-act="toggle" aria-label="${t.done ? 'Вернуть' : 'Выполнено'}">${t.done ? icon('check') : ''}</button>
         <div class="task-body" data-act="edit">
           <div class="task-title">${esc(t.title)}</div>
           ${t.description ? `<div class="task-desc">${esc(t.description)}</div>` : ''}
           <div class="muted small">${t.done ? 'выполнено ' + timeAgo(t.done_at) : timeAgo(t.created_at)}</div>
         </div>
-        <button class="icon-btn" data-act="del" aria-label="Удалить">✕</button>
+        <button class="icon-btn" data-act="del" aria-label="Удалить">${icon('trash')}</button>
       </div>`;
     }
 

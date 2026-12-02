@@ -84,7 +84,7 @@ export async function renderPushCard(box) {
     <p>${text}</p>
     <div class="btn-row" style="margin-top:12px">
       ${st === 'off' ? '<button data-p="on">Включить уведомления</button>' : ''}
-      ${st === 'on' ? '<button class="secondary sm" data-p="test">Проверить</button><button class="secondary sm" data-p="watch">⌚ Проверить на часах</button><button class="secondary sm" data-p="off">Выключить</button>' : ''}
+      ${st === 'on' ? '<button class="secondary sm" data-p="test">Проверить</button><button class="secondary sm" data-p="off">Выключить</button>' : ''}
     </div>`;
   box.onclick = async (e) => {
     const b = e.target.closest('button[data-p]');
@@ -95,15 +95,6 @@ export async function renderPushCard(box) {
       if (b.dataset.p === 'on') { await enablePush(); toast('Уведомления включены'); }
       if (b.dataset.p === 'off') { await disablePush(); toast('Выключено'); }
       if (b.dataset.p === 'test') { const n = await testPush(); toast(n ? 'Отправлено — сейчас придёт' : 'Нет активных подписок'); }
-      if (b.dataset.p === 'watch') {
-        const db = await getDb();
-        const { error } = await db.from('push_queue').insert({
-          send_at: new Date(Date.now() + 15_000).toISOString(),
-          payload: { title: '⌚ MALM — тест часов', body: 'Если это видно на Apple Watch — всё работает.', tag: 'test-watch', url: './' },
-        });
-        if (error) throw error;
-        toast('Заблокируй iPhone и опусти руку — уведомление придёт через 15–35 сек');
-      }
     } catch (err) {
       toast(err.message || String(err));
     }

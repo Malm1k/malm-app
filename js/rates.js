@@ -82,9 +82,9 @@ export function fmtRate(v, digits = 2) {
 }
 
 // Флаг картинкой (Windows не рисует emoji-флаги — показывает буквы «US», «EU»)
-const NO_FLAG = { XAU: '🥇', XAG: '🥈', XPT: '⚪', XPD: '⚪', XDR: '🌐' };
+const NO_FLAG = { XAU: 'Au', XAG: 'Ag', XPT: 'Pt', XPD: 'Pd', XDR: 'SDR' };
 export function flagImg(cc) {
-  if (NO_FLAG[cc]) return `<span class="flag-emoji">${NO_FLAG[cc]}</span>`;
+  if (NO_FLAG[cc]) return `<span class="flag flag-txt">${NO_FLAG[cc]}</span>`;
   const code = cc === 'EUR' ? 'eu' : cc.slice(0, 2).toLowerCase();
-  return `<img class="flag" src="https://flagcdn.com/w40/${code}.png" alt="" loading="lazy" onerror="this.replaceWith(document.createTextNode('💱'))">`;
+  return `<img class="flag" src="https://flagcdn.com/w40/${code}.png" alt="" loading="lazy" onerror="this.outerHTML='<span class=&quot;flag flag-txt&quot;>${cc.slice(0, 2)}</span>'">`;
 }

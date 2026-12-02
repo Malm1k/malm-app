@@ -1,5 +1,6 @@
 // Виджет курсов на главной: USD и EUR (НБУ + покупка/продажа Monobank).
 // По нажатию открывается панель: курсы всех валют НБУ с поиском и валютный калькулятор.
+import { icon } from './icons.js';
 import { nbuRates, monoRates, RU_NAMES, fmtRate, flagImg } from './rates.js';
 import { esc } from './ui.js';
 
@@ -26,7 +27,7 @@ export async function renderCurrencyWidget(box) {
   box.innerHTML = `
     <button class="fx-widget glass" type="button" aria-label="Курсы валют и калькулятор">
       ${cell('USD')}${cell('EUR')}
-      <div class="fx-more">›</div>
+      <div class="fx-more">${icon('chevron')}</div>
     </button>
     <div class="muted small fx-note">НБУ на ${esc(by.USD?.date || '')}${mono ? ' · покупка / продажа: Monobank' : ''} · нажми для всех валют и калькулятора</div>`;
   box.querySelector('.fx-widget').addEventListener('click', () => openSheet(nbu, mono));
@@ -43,14 +44,14 @@ function openSheet(nbu, mono) {
   sheet.innerHTML = `
     <div class="sheet glass" role="dialog" aria-label="Курсы валют">
       <div class="sheet-grip"></div>
-      <div class="sheet-head"><h2>Курсы и калькулятор</h2><button class="icon-btn" data-close aria-label="Закрыть">✕</button></div>
+      <div class="sheet-head"><h2>Курсы и калькулятор</h2><button class="icon-btn" data-close aria-label="Закрыть">${icon('x')}</button></div>
 
       <div class="card calc">
         <div class="calc-row">
           <input type="text" inputmode="decimal" id="amt" value="${esc(state.amount)}" aria-label="Сумма">
           <select id="from">${opts(state.from)}</select>
         </div>
-        <button class="icon-btn calc-swap" id="swap" aria-label="Поменять местами">⇅</button>
+        <button class="icon-btn calc-swap" id="swap" aria-label="Поменять местами">${icon('updown')}</button>
         <div class="calc-row">
           <div class="calc-out" id="out">—</div>
           <select id="to">${opts(state.to)}</select>

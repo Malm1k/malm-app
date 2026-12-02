@@ -1,4 +1,5 @@
 // Экран «Система»: версия, установка на экран Домой, статус сети и базы данных.
+import { icon, dot } from '../icons.js';
 import { APP_VERSION } from '../config.js';
 import { dbStatus } from '../db.js';
 import { getUser, signOut } from '../auth.js';
@@ -9,7 +10,7 @@ import { isStandalone, installHint, canPromptInstall, promptInstall } from '../i
 export default {
   id: 'settings',
   title: 'Система',
-  icon: '⚙︎',
+  icon: icon('settings'),
   inTabbar: false,   // открывается шестерёнкой в шапке
   async render(el) {
     const standalone = isStandalone();

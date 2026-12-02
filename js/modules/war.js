@@ -1,6 +1,7 @@
 // Вкладка «Война»: карта тревог (области → районы → громады; Киев отдельно), сводка активных тревог
 // (свёрнута, раскрывается по областям), выбор мест для push с уровнями (🟡/🔴), ссылки на карты дронов.
 // Данные пишет серверная функция malm-tick в alert_state (key, level, threats). Клиент не ходит в alerts.in.ua.
+import { icon, dot } from '../icons.js';
 import { getDb } from '../db.js';
 import { getUser, renderLogin } from '../auth.js';
 import { esc, timeAgo, toast } from '../ui.js';
@@ -14,9 +15,9 @@ let hromadaData = null;   // ленивый слой громад (js/data/hroma
 const OBL_BY_UID = Object.fromEntries(OBLASTS.map((o) => [String(o.uid), o]));
 const RAION_BY_KEY = Object.fromEntries(RAIONS.map((r) => [r.k, r]));
 const THREAT_RU = {
-  ballistic_missiles: '🚀 баллистика', mig31k_departure: '✈️ МиГ-31К', cruise_missiles: '🚀 крылатые ракеты',
-  unspecified_missiles: '🚀 ракеты', strategic_aircraft_activity: '✈️ стратег. авиация', tactic_aircraft_activity: '✈️ такт. авиация',
-  guided_aerial_bombs: '💣 КАБы', drones: '🛩 дроны', air_defense: '🛡 ПВО',
+  ballistic_missiles: 'баллистика', mig31k_departure: 'МиГ-31К', cruise_missiles: 'крылатые ракеты',
+  unspecified_missiles: 'ракеты', strategic_aircraft_activity: 'стратег. авиация', tactic_aircraft_activity: 'такт. авиация',
+  guided_aerial_bombs: 'КАБы', drones: 'дроны', air_defense: 'ПВО',
 };
 const DANGER = new Set(['ballistic_missiles', 'mig31k_departure', 'cruise_missiles', 'unspecified_missiles']);
 const RANK = { yellow: 1, red: 2 };
@@ -41,7 +42,7 @@ function loadHromadas() {
 export default {
   id: 'war',
   title: 'Война',
-  icon: '🛡︎',
+  icon: icon('shield'),
   async render(el) {
     const user = await getUser();
     if (!user) return renderLogin(el, () => this.render(el), 'Войди, чтобы видеть карту тревог');
@@ -75,9 +76,9 @@ export default {
       <div class="card">
         <h2>Мои уведомления</h2>
         <p class="small muted">Push при начале тревоги, смене уровня, особо опасной угрозе (баллистика, ракеты, МиГ-31К) и отбое.
-          🟡 — жёлтая тревога, 🔴 — красная и особо опасные угрозы.</p>
+          ${dot('yellow')} жёлтая тревога, ${dot('red')} красная и особо опасные угрозы.</p>
         <div id="my-locs" class="my-locs"></div>
-        <button class="secondary sm" id="add-loc" style="margin-top:10px">＋ Добавить место</button>
+        <button class="secondary sm" id="add-loc" style="margin-top:10px">${icon('plus')} Добавить место</button>
         <div id="loc-search" hidden style="margin-top:12px">
           <input type="search" id="loc-q" placeholder="Область, район, громада…" autocomplete="off">
           <div id="loc-results" class="loc-results"></div>
@@ -146,7 +147,7 @@ export default {
       }
       const where = k.includes('|') ? ` · <span class="muted">${esc(oblName(oblUid))}</span>` : '';
       info.innerHTML = `<b>${esc(name)}</b>${where} — ${
-        lvl ? `<span class="lvl-${lvl}">${lvl === 'red' ? '🔴 красная тревога' : '🟡 жёлтая тревога'}</span>` : '🟢 нет тревоги'}${
+        lvl ? `<span class="lvl-${lvl}">${dot(lvl)}${lvl === 'red' ? 'красная тревога' : 'жёлтая тревога'}</span>` : `${dot('ok')}нет тревоги`}${
         inside ? ` · тревога в ${inside} ${plural(inside, 'громаде', 'громадах', 'громадах')}` : ''}`;
     });
 
@@ -172,15 +173,15 @@ export default {
       const danger = [...new Set(list.flatMap((g) => [...g.threats]))].filter((t) => DANGER.has(t));
       const open = !!ui.nowOpen;
       const summary = list.length
-        ? [reds && `🔴 ${reds} ${plural(reds, 'область', 'области', 'областей')}`, yellows && `🟡 ${yellows} ${plural(yellows, 'область', 'области', 'областей')}`].filter(Boolean).join(' · ')
-        : '🟢 Тревог нет';
+        ? [reds && `${dot('red')}${reds} ${plural(reds, 'область', 'области', 'областей')}`, yellows && `${dot('yellow')}${yellows} ${plural(yellows, 'область', 'области', 'областей')}`].filter(Boolean).join(' · ')
+        : `${dot('ok')}Тревог нет`;
 
       nowCard.innerHTML = `
         <button class="fold-head" id="now-toggle" aria-expanded="${open}">
           <span><b class="fold-title">Сейчас</b>
             <span class="small muted">${summary}</span>
-            ${danger.length ? `<span class="small down"><b>⚠️ ${danger.map((t) => THREAT_RU[t]).join(', ')}</b></span>` : ''}</span>
-          <span class="chev ${open ? 'open' : ''}">›</span>
+            ${danger.length ? `<span class="small down danger-line">${icon('alert')}<b>${danger.map((t) => THREAT_RU[t]).join(', ')}</b></span>` : ''}</span>
+          <span class="chev ${open ? 'open' : ''}">${icon('chevron')}</span>
         </button>
         ${open ? `<div class="now-list">${list.length ? list.map((g) => {
           const o = !!ui['o' + g.uid];
@@ -188,16 +189,16 @@ export default {
             <button class="now-row" data-toggle="${g.uid}" aria-expanded="${o}">
               <span class="now-name">${esc(oblName(g.uid))}
                 <span class="muted small">${g.whole ? 'вся область' : `${g.parts.length} ${plural(g.parts.length, 'район/громада', 'района/громады', 'районов/громад')}`} · ${timeAgo(g.since)}</span></span>
-              <span class="badge lvl-${g.level}">${g.level === 'red' ? '🔴 красная' : '🟡 жёлтая'}</span>
-              ${g.parts.length || g.threats.size ? `<span class="chev sm ${o ? 'open' : ''}">›</span>` : '<span></span>'}
+              <span class="badge lvl-${g.level}">${dot(g.level)}${g.level === 'red' ? 'красная' : 'жёлтая'}</span>
+              ${g.parts.length || g.threats.size ? `<span class="chev sm ${o ? 'open' : ''}">${icon('chevron')}</span>` : '<span></span>'}
             </button>
             ${o && (g.parts.length || g.threats.size) ? `<div class="now-sub">
               ${g.threats.size ? `<div class="small" style="margin:2px 0 6px">${[...g.threats].map((t) => THREAT_RU[t]).filter(Boolean).join(' · ')}</div>` : ''}
               ${g.parts.sort((a, b) => RANK[b.level] - RANK[a.level] || ruPlace(a.title).localeCompare(ruPlace(b.title), 'ru'))
-                .map((s) => `<div class="row small"><span>${esc(ruPlace(s.title))}</span><span>${s.level === 'red' ? '🔴' : '🟡'}</span></div>`).join('')}
+                .map((s) => `<div class="row small"><span>${esc(ruPlace(s.title))}</span><span>${dot(s.level)}</span></div>`).join('')}
             </div>` : ''}
           </div>`;
-        }).join('') : '<p>🟢 Активных тревог нет</p>'}</div>` : ''}`;
+        }).join('') : `<p>${dot('ok')}Активных тревог нет</p>`}</div>` : ''}`;
     }
 
     nowCard.addEventListener('click', (e) => {
@@ -237,12 +238,12 @@ export default {
         const obl = l.parents?.length ? oblName(l.parents[l.parents.length - 1]) : '';
         const isObl = OBL_BY_UID[l.location_uid] && !['30', '31'].includes(l.location_uid);
         return `<div class="my-loc" data-id="${l.id}">
-          <span class="my-name">${lvl ? (lvl === 'red' ? '🔴 ' : '🟡 ') : ''}${esc(placeLabel(l))}${obl ? `<span class="muted small">${esc(obl)}</span>` : ''}
-            ${isObl ? `<button class="link-btn sm" data-pick="${l.location_uid}">${ui.pick === l.location_uid ? 'Отмена' : 'Только мой район ›'}</button>` : ''}</span>
+          <span class="my-name"><span>${lvl ? dot(lvl) : ''}${esc(placeLabel(l))}</span>${obl ? `<span class="muted small">${esc(obl)}</span>` : ''}
+            ${isObl ? `<button class="link-btn sm" data-pick="${l.location_uid}">${ui.pick === l.location_uid ? 'Отмена' : 'Только мой район →'}</button>` : ''}</span>
           <span class="btn-row nowrap">
-            <button class="chip lv ${l.notify_yellow ? 'on' : ''}" data-lv="notify_yellow" aria-label="Жёлтая тревога">🟡</button>
-            <button class="chip lv ${l.notify_red ? 'on' : ''}" data-lv="notify_red" aria-label="Красная тревога">🔴</button>
-            <button class="icon-btn" data-del aria-label="Убрать">✕</button>
+            <button class="chip lv ${l.notify_yellow ? 'on' : ''}" data-lv="notify_yellow" aria-label="Жёлтая тревога" title="Жёлтая тревога">${dot('yellow')}</button>
+            <button class="chip lv ${l.notify_red ? 'on' : ''}" data-lv="notify_red" aria-label="Красная тревога" title="Красная тревога">${dot('red')}</button>
+            <button class="icon-btn" data-del aria-label="Убрать">${icon('x')}</button>
           </span>
           ${isObl && ui.pick === l.location_uid ? `<div class="raion-pick">
             <p class="small muted">Отметь свой район (можно несколько) — уведомления будут только по нему, плюс тревоги на всю область.</p>
@@ -283,7 +284,7 @@ export default {
         drawMine();
         const { error } = await db.from('alert_locations').update({ [lv]: l[lv] }).eq('id', l.id);
         if (error) toast(error.message);
-        else toast(`${lv === 'notify_red' ? '🔴 Красные' : '🟡 Жёлтые'}: ${l[lv] ? 'включены' : 'выключены'}`);
+        else toast(`${lv === 'notify_red' ? 'Красные' : 'Жёлтые'}: ${l[lv] ? 'включены' : 'выключены'}`);
       }
     });
 

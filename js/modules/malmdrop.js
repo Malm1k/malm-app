@@ -2,6 +2,7 @@
 // Данные: таблица public.drops + приватный бакет Storage «drops» (папка = id пользователя).
 // Бесплатный Supabase: максимум 50 МБ на объект и 1 ГБ всего. Поэтому файлы > 45 МБ режутся на части
 // (<path>.part0, .part1 ...), а при скачивании собираются обратно. Файлы старше KEEP_DAYS удаляются сами.
+import { icon, dot } from '../icons.js';
 import { getDb } from '../db.js';
 import { getUser, renderLogin } from '../auth.js';
 import { esc, deviceName, timeAgo, fmtSize, toast, confirmSheet } from '../ui.js';
@@ -17,7 +18,7 @@ const partPaths = (d) => (d.chunks > 1 ? Array.from({ length: d.chunks }, (_, i)
 export default {
   id: 'drop',
   title: 'MalmDrop',
-  icon: '⇄',
+  icon: icon('swap'),
   async render(el) {
     const user = await getUser();
     if (!user) return renderLogin(el, () => this.render(el), 'Войди, чтобы передавать файлы');
@@ -56,7 +57,7 @@ export default {
       el.querySelector('#picked').innerHTML = picked.map((f, i) => `
         <span class="pick-item"><span class="pick-name">${esc(f.name)}</span>
           <span class="muted small">${fmtSize(f.size)}</span>
-          <button type="button" class="icon-btn" data-unpick="${i}" aria-label="Убрать">✕</button></span>`).join('')
+          <button type="button" class="icon-btn" data-unpick="${i}" aria-label="Убрать">${icon('x')}</button></span>`).join('')
         + (picked.length > 1 ? `<span class="muted small">Всего: ${picked.length} · ${fmtSize(picked.reduce((s, f) => s + f.size, 0))}</span>` : '');
     };
     const addFiles = (files) => {
@@ -212,16 +213,16 @@ export default {
         const img = thumbs[d.id]
           ? `<img class="drop-img" src="${esc(thumbs[d.id])}" alt="${esc(d.file_name)}" loading="lazy" onerror="this.remove()">`
           : '';
-        content = `${img}<div class="drop-file">${img ? '🖼' : '📄'} <b>${esc(d.file_name)}</b> <span class="muted small">${fmtSize(d.file_size)}</span></div>`;
+        content = `${img}<div class="drop-file">${icon(img ? 'image' : 'file')} <b>${esc(d.file_name)}</b> <span class="muted small">${fmtSize(d.file_size)}</span></div>`;
       }
       const isReady = ready.has(d.id);
       const actions = d.kind === 'text'
-        ? `<button class="secondary sm" data-act="copy" data-id="${d.id}">Копировать</button>`
-        : `<button class="${isReady ? '' : 'secondary '}sm" data-act="open" data-id="${d.id}">${isReady ? 'Сохранить ↗' : 'Скачать'}</button>`;
+        ? `<button class="secondary sm" data-act="copy" data-id="${d.id}">${icon('copy')} Копировать</button>`
+        : `<button class="${isReady ? '' : 'secondary '}sm" data-act="open" data-id="${d.id}">${isReady ? `${icon('share')} Сохранить` : `${icon('download')} Скачать`}</button>`;
       return `<div class="card drop">
         ${content}
         <div class="drop-foot">${meta}<span class="btn-row">${actions}
-          <button class="secondary sm" data-act="del" data-id="${d.id}" aria-label="Удалить">✕</button></span></div>
+          <button class="secondary sm" data-act="del" data-id="${d.id}" aria-label="Удалить">${icon('trash')}</button></span></div>
       </div>`;
     }
 
@@ -267,15 +268,15 @@ export default {
         const f = await fetchFile(d, btn);
         if (isIOS && navigator.canShare?.({ files: [f] })) {
           ready.set(d.id, f);
-          btn.textContent = 'Сохранить ↗';
+          btn.innerHTML = `${icon('share')} Сохранить`;
           btn.classList.remove('secondary');
           toast('Готово — нажми «Сохранить»');
         } else {
-          btn.textContent = 'Скачать';
+          btn.innerHTML = `${icon('download')} Скачать`;
           saveToDisk(f);
         }
       } catch (e) {
-        btn.textContent = 'Скачать';
+        btn.innerHTML = `${icon('download')} Скачать`;
         toast('Не удалось скачать: ' + (e.message || e));
       } finally {
         btn.disabled = false;
