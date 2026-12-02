@@ -136,6 +136,7 @@ async function pollAlerts() {
   }
 
   const { data: prevRows } = await sb.from('alert_state').select('*');
+  const hasKey = new Set((prevRows ?? []).filter((r) => r.key).map((r) => r.location_uid));
   const before = new Map<string, Row>((prevRows ?? []).map((r) => [r.location_uid, { ...r, threats: r.threats ?? [],
     key: r.key ?? placeKey(r.title, r.location_type, r.oblast_uid, r.location_uid) }]));
   const bootstrap = before.size === 0 || !(prevRows ?? []).some((r) => r.key); // первый запуск — без уведомлений
@@ -147,7 +148,7 @@ async function pollAlerts() {
 
   for (const [uid, r] of now) {
     const old = before.get(uid);
-    if (!old || old.level !== r.level || !same(old.threats, r.threats) || !old.key) upserts.push({ ...r, changed_at: old && old.level === r.level ? old.changed_at : ts });
+    if (!old || old.level !== r.level || !same(old.threats, r.threats) || !hasKey.has(uid)) upserts.push({ ...r, changed_at: old && old.level === r.level ? old.changed_at : ts });
   }
   for (const [uid, old] of before) {
     if (now.has(uid) || !old.level) continue;
