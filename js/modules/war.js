@@ -232,13 +232,21 @@ export default {
       box.innerHTML = mine.length ? mine.map((l) => {
         const lvl = maxLevel([byKey[l.location_uid], ...(l.parents || []).map((p) => byKey[p])]);
         const obl = l.parents?.length ? oblName(l.parents[l.parents.length - 1]) : '';
+        const isObl = OBL_BY_UID[l.location_uid] && !['30', '31'].includes(l.location_uid);
         return `<div class="my-loc" data-id="${l.id}">
-          <span class="my-name">${lvl ? (lvl === 'red' ? '🔴 ' : '🟡 ') : ''}${esc(placeLabel(l))}${obl ? `<span class="muted small">${esc(obl)}</span>` : ''}</span>
+          <span class="my-name">${lvl ? (lvl === 'red' ? '🔴 ' : '🟡 ') : ''}${esc(placeLabel(l))}${obl ? `<span class="muted small">${esc(obl)}</span>` : ''}
+            ${isObl ? `<button class="link-btn sm" data-pick="${l.location_uid}">${ui.pick === l.location_uid ? 'Отмена' : 'Только мой район ›'}</button>` : ''}</span>
           <span class="btn-row nowrap">
             <button class="chip lv ${l.notify_yellow ? 'on' : ''}" data-lv="notify_yellow" aria-label="Жёлтая тревога">🟡</button>
             <button class="chip lv ${l.notify_red ? 'on' : ''}" data-lv="notify_red" aria-label="Красная тревога">🔴</button>
             <button class="icon-btn" data-del aria-label="Убрать">✕</button>
           </span>
+          ${isObl && ui.pick === l.location_uid ? `<div class="raion-pick">
+            <p class="small muted">Отметь свой район (можно несколько) — уведомления будут только по нему, плюс тревоги на всю область.</p>
+            ${RAIONS.filter((r) => String(r.o) === l.location_uid && r.k.includes('|')).sort((a, b) => (a.ru || '').localeCompare(b.ru || '', 'ru'))
+              .map((r) => `<label class="loc"><input type="checkbox" value="${esc(r.k)}"><span>${esc(r.ru || r.k.split('|')[1])}</span></label>`).join('')}
+            <button class="sm" data-apply="${l.id}" style="margin-top:8px">Заменить область на выбранные районы</button>
+          </div>` : ''}
         </div>`;
       }).join('') : '<p class="small muted">Пока ничего не выбрано.</p>';
     }
@@ -246,6 +254,21 @@ export default {
       const row = e.target.closest('.my-loc');
       if (!row) return;
       const l = mine.find((x) => x.id === row.dataset.id);
+      const pick = e.target.closest('[data-pick]');
+      if (pick) { ui.pick = ui.pick === pick.dataset.pick ? null : pick.dataset.pick; return drawMine(); }
+      if (e.target.closest('.raion-pick') && !e.target.closest('[data-apply]')) return;   // клики по галочкам
+      if (e.target.closest('[data-apply]')) {
+        const keys = [...row.querySelectorAll('.raion-pick input:checked')].map((i) => i.value);
+        if (!keys.length) return toast('Отметь хотя бы один район');
+        const rows = keys.map((k) => ({ location_uid: k, title: k.split('|')[1], parents: [l.location_uid],
+          notify_yellow: l.notify_yellow, notify_red: l.notify_red }));
+        const ins = await db.from('alert_locations').upsert(rows, { onConflict: 'user_id,location_uid' });
+        if (ins.error) return toast(ins.error.message);
+        await db.from('alert_locations').delete().eq('id', l.id);
+        ui.pick = null;
+        toast(`Теперь уведомления только по ${keys.length === 1 ? 'району' : 'выбранным районам'}`);
+        return loadMine();
+      }
       if (e.target.closest('[data-del]')) {
         await db.from('alert_locations').delete().eq('id', l.id);
         toast('Убрано');

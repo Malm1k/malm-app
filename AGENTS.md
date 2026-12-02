@@ -43,7 +43,9 @@ js/modules/crypto.js    — «Крипта»: рынок монет CoinGecko (�
 js/modules/reminders.js — «Напоминания»: время/пресеты, повтор, несколько уведомлений заранее (offsets),
                           «настойчиво» (nag_minutes), отложить. Поле next_fire_at → сервер шлёт push
 js/schedule.js          — расчёт повторов/next_fire_at по Europe/Kyiv (КОПИЯ логики из malm-tick — держать в синхроне)
-js/push.js              — подписка на Web Push, renderPushCard(box), testPush()
+js/push.js              — подписка на Web Push, renderPushCard(box), testPush(delay) (⌚ тест с задержкой для Apple Watch)
+js/offline.js           — работа без сети: cachedSelect() (кэш в localStorage), mutate() (очередь malm.outbox), flush()
+                          Новые записи — с id из crypto.randomUUID() и через upsert. Используют: home.js, reminders.js
 js/rates.js             — курсы: НБУ (все валюты, кэш 1 ч) + Monobank (USD/EUR покупка/продажа, кэш 5 мин)
 js/currency-widget.js   — виджет курсов на главной + панель «все валюты + калькулятор»
 supabase/functions/malm-tick/index.ts — серверная функция (см. «Сервер» ниже)
@@ -113,10 +115,16 @@ icons/                  — иконки приложения
   notify_yellow / notify_red. Сервер сравнивает «итоговый» уровень места до/после и шлёт push:
   🟡/🔴 начало и смена уровня, 🚨 «ОСОБО ОПАСНО» при баллистике/ракетах/МиГ-31К, 🟢 отбой.
 
+## Крипта
+- crypto_prefs (user_id, favorites[] — id CoinGecko, digest_enabled, digest_hour, last_digest).
+- Обзор рынка: CoinGecko /global + индекс страха и жадности (api.alternative.me/fng). Утреннюю сводку шлёт malm-tick.
+
 ## Журнал
 - 0.1.0 — каркас: PWA, роутер модулей, экраны «Главная» и «Система», заготовка Supabase,
   автодеплой на GitHub Pages.
 - 0.2.0 — дизайн «жидкое стекло» в красных тонах, парящая панель вкладок, новая красная иконка.
+- 0.8.0 — работа без интернета (задачи, напоминания), обзор рынка + страх/жадность + ⭐ избранное + утренняя
+  крипто-сводка, «Только мой район» для областей в тревогах, тест уведомления на Apple Watch.
 - 0.7.1 — восстановление пароля («Забыли пароль?» → письмо → окно «Новый пароль»), обработка ссылок из писем
   в handleAuthRedirect (js/auth.js) до запуска роутера.
 - 0.7.0 — карта тревог по районам и громадам (Киев отдельно), полный перевод на русский,

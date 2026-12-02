@@ -9,9 +9,12 @@ import { getDb } from '../db.js';
 import { getUser, renderLogin } from '../auth.js';
 import { esc, toast } from '../ui.js';
 import { renderPushCard, pushStatus } from '../push.js';
+import { cachedSelect, mutate, cacheSet } from '../offline.js';
 import { local, fromLocal, initialSchedule, advanceRepeat, computeNext, fmtWhen, toInput, fromInput } from '../schedule.js';
 
 let channel = null;
+let reload = null;
+window.addEventListener('malm:synced', () => reload?.());
 
 const REPEATS = [
   ['none', 'Не повторять'], ['daily', 'Каждый день'], ['weekdays', 'По будням'],
@@ -128,11 +131,20 @@ export default {
           last_fired_at: null,
         };
         Object.assign(row, initialSchedule(row));
+        if (editing) {
+          Object.assign(items.find((x) => x.id === editing) || {}, row);
+        } else {
+          Object.assign(row, { id: crypto.randomUUID(), created_at: new Date().toISOString() });
+          items.push(row);
+        }
+        cacheSet('reminders', items);
         const res = editing
-          ? await db.from('reminders').update(row).eq('id', editing)
-          : await db.from('reminders').insert(row);
+          ? await mutate({ table: 'reminders', op: 'update', id: editing, patch: row })
+          : await mutate({ table: 'reminders', op: 'upsert', row });
         if (res.error) return toast(res.error.message);
-        toast(row.next_fire_at ? `Напомню ${fmtWhen(row.next_fire_at)}` : 'Сохранено');
+
+        toast(res.queued ? 'Сохранено без сети — отправлю на сервер, когда появится интернет'
+          : row.next_fire_at ? `Напомню ${fmtWhen(row.next_fire_at)}` : 'Сохранено');
         editing = null;
         reset();
         drawEditor();
@@ -145,9 +157,9 @@ export default {
     }
 
     async function load() {
-      const { data, error } = await db.from('reminders').select('*').order('due_at');
-      if (error) { listEl.innerHTML = `<div class="card"><p>${esc(error.message)}</p></div>`; return; }
-      items = data;
+      const { data, error } = await cachedSelect('reminders', (q) => q.order('due_at'));
+      if (error && !data.length) { listEl.innerHTML = `<div class="card"><p>${esc(error.message)}</p></div>`; return; }
+      items = data.slice().sort((a, b) => a.due_at.localeCompare(b.due_at));
       drawList();
     }
 
@@ -215,8 +227,10 @@ export default {
         const upd = r.repeat === 'none'
           ? { due_at: new Date(until).toISOString(), next_fire_at: new Date(until).toISOString(), last_fired_at: null }
           : { next_fire_at: new Date(until).toISOString() };
-        const { error } = await db.from('reminders').update(upd).eq('id', r.id);
-        if (error) return toast(error.message);
+        Object.assign(r, upd);
+        cacheSet('reminders', items);
+        const res = await mutate({ table: 'reminders', op: 'update', id: r.id, patch: upd });
+        if (res.error) return toast(res.error.message);
         toast(`Отложено до ${fmtWhen(new Date(until).toISOString())}`);
         return load();
       }
@@ -230,13 +244,18 @@ export default {
         if (r.done) upd = { done: false, ...initialSchedule({ ...r, last_fired_at: null }) };
         else if (r.repeat !== 'none') upd = advanceRepeat(r);
         else upd = { done: true, next_fire_at: null };
-        const { error } = await db.from('reminders').update(upd).eq('id', r.id);
-        if (error) return toast(error.message);
-        if (!r.done && r.repeat !== 'none') toast(`Готово ✓ Следующий раз: ${fmtWhen(upd.due_at)}`);
+        const wasDone = r.done;
+        Object.assign(r, upd);
+        cacheSet('reminders', items);
+        const res = await mutate({ table: 'reminders', op: 'update', id: r.id, patch: upd });
+        if (res.error) return toast(res.error.message);
+        if (!wasDone && r.repeat !== 'none') toast(`Готово ✓ Следующий раз: ${fmtWhen(upd.due_at)}`);
         load();
       } else if (act === 'del') {
-        const { error } = await db.from('reminders').delete().eq('id', r.id);
-        if (error) return toast(error.message);
+        items = items.filter((x) => x.id !== r.id);
+        cacheSet('reminders', items);
+        const res = await mutate({ table: 'reminders', op: 'delete', id: r.id });
+        if (res.error) return toast(res.error.message);
         if (editing === r.id) { editing = null; reset(); drawEditor(); }
         load();
       } else if (act === 'edit') {
@@ -253,6 +272,7 @@ export default {
 
     drawEditor();
     await load();
+    reload = () => { if (document.body.contains(listEl) && !editing) load(); };
 
     if (channel) db.removeChannel(channel);
     channel = db

@@ -3,6 +3,7 @@
 import { modules } from './modules/index.js';
 import './install.js';
 import { handleAuthRedirect } from './auth.js';
+import { initOffline } from './offline.js';
 
 const view = document.getElementById('view');
 const title = document.getElementById('page-title');
@@ -34,6 +35,7 @@ async function route() {
 }
 
 renderTabbar();
+initOffline();
 // Если открыли по ссылке из письма (подтверждение / сброс пароля) — сначала разбираем её
 await handleAuthRedirect().catch((e) => console.warn('auth redirect', e));
 window.addEventListener('hashchange', route);

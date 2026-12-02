@@ -1,7 +1,8 @@
 // Service worker MALM.
 // При каждом изменении файлов приложения увеличивай CACHE_VERSION,
 // чтобы на телефонах подтянулась новая версия.
-const CACHE_VERSION = 'malm-v0.7.1';
+const CACHE_VERSION = 'malm-v0.8.0';
+const LIB_CACHE = 'malm-libs-v1';   // библиотеки с esm.sh (supabase-js, графики) — для работы без сети
 
 const ASSETS = [
   './',
@@ -12,6 +13,7 @@ const ASSETS = [
   './js/config.js',
   './js/db.js',
   './js/install.js',
+  './js/offline.js',
   './js/push.js',
   './js/rates.js',
   './js/schedule.js',
@@ -41,7 +43,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_VERSION).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_VERSION && k !== LIB_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -50,7 +52,21 @@ self.addEventListener('activate', (event) => {
 // Запросы к другим доменам (например, Supabase) не трогаем.
 self.addEventListener('fetch', (event) => {
   const req = event.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+
+  // Библиотеки с esm.sh: версии зафиксированы, поэтому «сначала кэш»
+  if (url.hostname === 'esm.sh') {
+    event.respondWith(caches.open(LIB_CACHE).then(async (c) => {
+      const hit = await c.match(req);
+      if (hit) return hit;
+      const res = await fetch(req);
+      if (res.ok) c.put(req, res.clone());
+      return res;
+    }));
+    return;
+  }
+  if (url.origin !== self.location.origin) return;
 
   // cache: 'no-cache' — всегда сверяемся с сервером, а не с HTTP-кэшем браузера.
   event.respondWith(

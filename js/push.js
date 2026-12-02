@@ -57,13 +57,13 @@ export async function disablePush() {
   await sub.unsubscribe();
 }
 
-export async function testPush() {
+export async function testPush(delay = 0) {
   const db = await getDb();
   const { data } = await db.auth.getSession();
   const res = await fetch(`${SUPABASE_URL}/functions/v1/malm-tick`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session?.access_token}`, apikey: SUPABASE_ANON_KEY },
-    body: JSON.stringify({ action: 'test' }),
+    body: JSON.stringify({ action: 'test', delay }),
   });
   const j = await res.json();
   if (!res.ok) throw new Error(j.error || res.status);
@@ -84,7 +84,7 @@ export async function renderPushCard(box) {
     <p>${text}</p>
     <div class="btn-row" style="margin-top:12px">
       ${st === 'off' ? '<button data-p="on">Включить уведомления</button>' : ''}
-      ${st === 'on' ? '<button class="secondary sm" data-p="test">Проверить</button><button class="secondary sm" data-p="off">Выключить</button>' : ''}
+      ${st === 'on' ? '<button class="secondary sm" data-p="test">Проверить</button><button class="secondary sm" data-p="watch">⌚ Проверить на часах</button><button class="secondary sm" data-p="off">Выключить</button>' : ''}
     </div>`;
   box.onclick = async (e) => {
     const b = e.target.closest('button[data-p]');
@@ -95,6 +95,11 @@ export async function renderPushCard(box) {
       if (b.dataset.p === 'on') { await enablePush(); toast('Уведомления включены'); }
       if (b.dataset.p === 'off') { await disablePush(); toast('Выключено'); }
       if (b.dataset.p === 'test') { const n = await testPush(); toast(n ? 'Отправлено — сейчас придёт' : 'Нет активных подписок'); }
+      if (b.dataset.p === 'watch') {
+        toast('Заблокируй iPhone — уведомление придёт через 10 сек');
+        const n = await testPush(10);
+        if (!n) toast('Нет активных подписок');
+      }
     } catch (err) {
       toast(err.message || String(err));
     }

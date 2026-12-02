@@ -3,8 +3,11 @@ import { getDb } from '../db.js';
 import { getUser, renderLogin } from '../auth.js';
 import { esc, timeAgo, toast } from '../ui.js';
 import { renderCurrencyWidget } from '../currency-widget.js';
+import { cachedSelect, mutate, cacheSet } from '../offline.js';
 
 let channel = null;
+let reload = null;   // перезагрузка списка после синхронизации офлайн-изменений
+window.addEventListener('malm:synced', () => reload?.());
 
 export default {
   id: 'home',
@@ -48,20 +51,28 @@ export default {
       const title = form.title.value.trim();
       if (!title) return;
       const description = form.description.value.trim() || null;
-      const { data, error } = await db.from('tasks').insert({ title, description }).select().single();
-      if (error) return toast(error.message);
-      tasks.unshift(data);
+      const row = { id: crypto.randomUUID(), title, description, done: false, done_at: null, created_at: new Date().toISOString() };
+      tasks.unshift(row);
+      save();
       form.reset();
       draw();
       form.title.focus();
+      const res = await mutate({ table: 'tasks', op: 'upsert', row });
+      if (res.error) toast(res.error.message);
     });
 
+    const save = () => cacheSet('tasks', tasks);   // локальная копия для работы без интернета
     async function load() {
-      const { data, error } = await db.from('tasks').select('*').order('created_at', { ascending: false });
-      if (error) { listEl.innerHTML = `<div class="card"><p>${esc(error.message)}</p></div>`; return; }
+      const { data, error } = await cachedSelect('tasks', (q) => q.order('created_at', { ascending: false }));
+      if (error && !data.length) { listEl.innerHTML = `<div class="card"><p>${esc(error.message)}</p></div>`; return; }
       tasks = data;
       draw();
     }
+    const upd = async (id, patch) => {
+      save();
+      const res = await mutate({ table: 'tasks', op: 'update', id, patch });
+      if (res.error) toast(res.error.message);
+    };
 
     function draw() {
       const open = tasks.filter((t) => !t.done);
@@ -113,8 +124,7 @@ export default {
         const done = !t.done;
         Object.assign(t, { done, done_at: done ? new Date().toISOString() : null });
         draw();
-        const { error } = await db.from('tasks').update({ done, done_at: t.done_at }).eq('id', id);
-        if (error) toast(error.message);
+        await upd(id, { done, done_at: t.done_at });
       } else if (act === 'edit') {
         editing = id;
         draw();
@@ -130,18 +140,19 @@ export default {
         Object.assign(t, { title, description });
         editing = null;
         draw();
-        const { error } = await db.from('tasks').update({ title, description }).eq('id', id);
-        if (error) toast(error.message);
+        await upd(id, { title, description });
       } else if (act === 'del') {
         tasks = tasks.filter((x) => x.id !== id);
         editing = null;
         draw();
-        const { error } = await db.from('tasks').delete().eq('id', id);
-        if (error) toast(error.message);
+        save();
+        const res = await mutate({ table: 'tasks', op: 'delete', id });
+        if (res.error) toast(res.error.message);
       }
     });
 
     await load();
+    reload = () => { if (document.body.contains(listEl) && !editing) load(); };
 
     if (channel) db.removeChannel(channel);
     channel = db

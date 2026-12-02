@@ -11,6 +11,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3.6.7';
 
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 const TZ = 'Europe/Kyiv';
 const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
   auth: { persistSession: false },
@@ -313,6 +314,56 @@ async function tickReminders() {
   return { fired: (due ?? []).length, pushed };
 }
 
+// ---------------------------------------------------------------- утренняя крипто-сводка
+const FG_RU: Record<string, string> = {
+  'Extreme Fear': 'крайний страх', 'Fear': 'страх', 'Neutral': 'нейтрально', 'Greed': 'жадность', 'Extreme Greed': 'крайняя жадность',
+};
+function kyivNow() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit' })
+    .formatToParts(new Date()).map((x) => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, hour: +p.hour };
+}
+const usd = (v: number) => '$' + (v >= 1000 ? Math.round(v).toLocaleString('ru-RU') : v >= 1 ? v.toFixed(2) : v.toPrecision(3));
+const pctS = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
+
+async function cryptoDigest() {
+  const { date, hour } = kyivNow();
+  const { data: due } = await sb.from('crypto_prefs').select('*').eq('digest_enabled', true).eq('digest_hour', hour);
+  const todo = (due ?? []).filter((p) => p.last_digest !== date);
+  if (!todo.length) return 0;
+
+  const [g, fg] = await Promise.all([
+    fetch('https://api.coingecko.com/api/v3/global').then((r) => r.json()).then((j) => j.data),
+    fetch('https://api.alternative.me/fng/?limit=2').then((r) => r.json()).then((j) => j.data).catch(() => null),
+  ]);
+  const ids = [...new Set(['bitcoin', 'ethereum', ...todo.flatMap((p) => p.favorites ?? [])])].slice(0, 100);
+  const coins: { id: string; symbol: string; current_price: number; price_change_percentage_24h: number }[] =
+    await fetch(`https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=${ids.join(',')}&per_page=100`).then((r) => r.json());
+  const byId = Object.fromEntries((coins ?? []).map((c) => [c.id, c]));
+  const line = (id: string) => { const c = byId[id]; return c ? `${c.symbol.toUpperCase()} ${usd(c.current_price)} ${pctS(c.price_change_percentage_24h ?? 0)}` : ''; };
+
+  const cap = g?.total_market_cap?.usd, capCh = g?.market_cap_change_percentage_24h_usd;
+  const head = [
+    cap ? `Рынок $${(cap / 1e12).toFixed(2)} трлн (${pctS(capCh ?? 0)})` : '',
+    g?.market_cap_percentage?.btc ? `доминация BTC ${g.market_cap_percentage.btc.toFixed(1)}%` : '',
+    fg?.[0] ? `страх/жадность ${fg[0].value} — ${FG_RU[fg[0].value_classification] ?? fg[0].value_classification}` : '',
+  ].filter(Boolean).join(' · ');
+
+  let sent = 0;
+  for (const p of todo) {
+    const favs = (p.favorites ?? []).filter((id: string) => id !== 'bitcoin' && id !== 'ethereum');
+    const movers = favs.map((id: string) => byId[id]).filter(Boolean)
+      .sort((a: { price_change_percentage_24h: number }, b: { price_change_percentage_24h: number }) =>
+        Math.abs(b.price_change_percentage_24h ?? 0) - Math.abs(a.price_change_percentage_24h ?? 0))
+      .slice(0, 5).map((c: { id: string }) => line(c.id));
+    const body = [head, [line('bitcoin'), line('ethereum')].filter(Boolean).join(' · '), movers.length ? '⭐ ' + movers.join(' · ') : '']
+      .filter(Boolean).join('\n');
+    sent += await pushToUsers([p.user_id], { title: '☀️ Крипта: утренняя сводка', body, tag: 'crypto-digest', url: './#/crypto' });
+    await sb.from('crypto_prefs').update({ last_digest: date }).eq('user_id', p.user_id);
+  }
+  return sent;
+}
+
 // ---------------------------------------------------------------- перевод названий (копия js/i18n-ua.js)
 const RAION_RU: Record<string, string> = {"Бахчисарайський":"Бахчисарайский","Білогірський":"Белогорский","Джанкойський":"Джанкойский","Євпаторійський":"Евпаторийский","Керченський":"Керченский","Курманський":"Курманский","Перекопський":"Перекопский","Сімферопольський":"Симферопольский","Феодосійський":"Феодосийский","Ялтинський":"Ялтинский","Вінницький":"Винницкий","Гайсинський":"Гайсинский","Жмеринський":"Жмеринский","Могилів-Подільський":"Могилев-Подольский","Тульчинський":"Тульчинский","Хмільницький":"Хмельницкий","Володимирський":"Владимирский","Камінь-Каширський":"Камень-Каширский","Ковельський":"Ковельский","Луцький":"Луцкий","Дніпровський":"Днипровский","Кам'янський":"Каменский","Криворізький":"Криворожский","Нікопольський":"Никопольский","Самарівський":"Самаровский","Павлоградський":"Павлоградский","Синельниківський":"Синельниковский","Бахмутський":"Бахмутский","Волноваський":"Волновахский","Горлівський":"Горловский","Донецький":"Донецкий","Кальміуський":"Кальмиусский","Краматорський":"Краматорский","Маріупольський":"Мариупольский","Покровський":"Покровский","Бердичівський":"Бердичевский","Житомирський":"Житомирский","Коростенський":"Коростенский","Звягельський":"Звягельский","Берегівський":"Береговский","Мукачівський":"Мукачевский","Рахівський":"Раховский","Тячівський":"Тячевский","Ужгородський":"Ужгородский","Хустський":"Хустский","Бердянський":"Бердянский","Василівський":"Васильевский","Запорізький":"Запорожский","Мелітопольський":"Мелитопольский","Пологівський":"Пологовский","Верховинський":"Верховинский","Івано-Франківський":"Ивано-Франковский","Калуський":"Калушский","Коломийський":"Коломыйский","Косівський":"Косовский","Надвірнянський":"Надворнянский","Білоцерківський":"Белоцерковский","Бориспільський":"Бориспольский","Броварський":"Броварский","Бучанський":"Бучанский","Вишгородський":"Вышгородский","Обухівський":"Обуховский","Фастівський":"Фастовский","Голованівський":"Голованевский","Кропивницький":"Кропивницкий","Новоукраїнський":"Новоукраинский","Олександрійський":"Александрийский","Алчевський":"Алчевский","Довжанський":"Должанский","Луганський":"Луганский","Ровеньківський":"Ровеньковский","Сватівський":"Сватовский","Сіверськодонецький":"Северодонецкий","Старобільський":"Старобельский","Щастинський":"Счастьинский","Дрогобицький":"Дрогобычский","Золочівський":"Золочевский","Львівський":"Львовский","Самбірський":"Самборский","Стрийський":"Стрыйский","Шептицький":"Шептицкий","Яворівський":"Яворовский","Баштанський":"Баштанский","Вознесенський":"Вознесенский","Миколаївський":"Николаевский","Первомайський":"Первомайский","Березівський":"Березовский","Білгород-Дністровський":"Белгород-Днестровский","Болградський":"Болградский","Ізмаїльський":"Измаильский","Одеський":"Одесский","Подільський":"Подольский","Роздільнянський":"Раздельнянский","Кременчуцький":"Кременчугский","Лубенський":"Лубенский","Миргородський":"Миргородский","Полтавський":"Полтавский","Вараський":"Варашский","Дубенський":"Дубенский","Рівненський":"Ровенский","Сарненський":"Сарненский","Конотопський":"Конотопский","Охтирський":"Ахтырский","Роменський":"Роменский","Сумський":"Сумский","Шосткинський":"Шосткинский","Кременецький":"Кременецкий","Тернопільський":"Тернопольский","Чортківський":"Чортковский","Богодухівський":"Богодуховский","Ізюмський":"Изюмский","Берестинський":"Берестинский","Куп'янський":"Купянский","Лозівський":"Лозовский","Харківський":"Харьковский","Чугуївський":"Чугуевский","Бериславський":"Бериславский","Генічеський":"Генический","Каховський":"Каховский","Скадовський":"Скадовский","Херсонський":"Херсонский","Кам'янець-Подільський":"Каменец-Подольский","Хмельницький":"Хмельницкий","Шепетівський":"Шепетовский","Звенигородський":"Звенигородский","Золотоніський":"Золотоношский","Уманський":"Уманский","Черкаський":"Черкасский","Вижницький":"Вижницкий","Дністровський":"Днестровский","Чернівецький":"Черновицкий","Корюківський":"Корюковский","Ніжинський":"Нежинский","Новгород-Сіверський":"Новгород-Северский","Прилуцький":"Прилукский","Чернігівський":"Черниговский"};
 const OBLAST_RU: Record<string, string> = {
@@ -417,6 +468,16 @@ Deno.serve(async (req) => {
       if (!user) return json({ error: 'unauthorized' }, 401);
       const body = await req.json().catch(() => ({}));
       if (body.action === 'test') {
+        const delay = Math.min(Math.max(Number(body.delay) || 0, 0), 20);
+        if (delay) {
+          // Отвечаем сразу, а push шлём в фоне — iPhone тем временем можно заблокировать (проверка Apple Watch)
+          const { count } = await sb.from('push_subscriptions').select('id', { count: 'exact', head: true }).eq('user_id', user.id);
+          EdgeRuntime.waitUntil((async () => {
+            await new Promise((r) => setTimeout(r, delay * 1000));
+            await pushToUsers([user.id], { title: '⌚ MALM — тест', body: 'Если это видно на часах — Apple Watch работает.', tag: 'test', url: './' });
+          })());
+          return json({ sent: count ?? 0, scheduled: true });
+        }
         const n = await pushToUsers([user.id], { title: '✅ MALM', body: 'Уведомления работают!', tag: 'test', url: './' });
         return json({ sent: n });
       }
@@ -424,11 +485,12 @@ Deno.serve(async (req) => {
     }
 
     if (!cron || cron !== secrets.cron_secret) return json({ error: 'forbidden' }, 403);
-    const [alerts, reminders] = await Promise.all([
+    const [alerts, reminders, digest] = await Promise.all([
       pollAlerts().catch((e) => `ошибка: ${e.message ?? e}`),
       tickReminders().catch((e) => `ошибка: ${e.message ?? e}`),
+      cryptoDigest().catch((e) => `ошибка: ${e.message ?? e}`),
     ]);
-    return json({ alerts, reminders });
+    return json({ alerts, reminders, digest });
   } catch (e) {
     console.error(e);
     return json({ error: String((e as Error).message ?? e) }, 500);

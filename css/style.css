@@ -421,7 +421,7 @@ button.danger { color: #ff5a6a; }
 .coin-list { padding: 4px 10px; }
 .coin-row {
   display: grid;
-  grid-template-columns: 26px 28px minmax(0, 1fr) 64px auto;
+  grid-template-columns: 26px 28px minmax(0, 1fr) 64px auto 26px;
   align-items: center; gap: 10px;
   padding: 11px 4px;
   color: inherit; text-decoration: none;
@@ -449,7 +449,7 @@ button.danger { color: #ff5a6a; }
 @media (min-width: 900px) { .chart { height: 420px; } }
 .stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px; }
 .stats-grid > div { display: flex; flex-direction: column; gap: 2px; }
-@media (max-width: 380px) { .spark { display: none; } .coin-row { grid-template-columns: 22px 28px minmax(0,1fr) auto; } }
+@media (max-width: 380px) { .spark { display: none; } .coin-row { grid-template-columns: 22px 28px minmax(0,1fr) auto 24px; } }
 .drop-img {
   display: block; width: 100%; max-height: 360px; object-fit: contain;
   border-radius: 16px; margin-bottom: 12px; background: rgba(0, 0, 0, 0.2);
@@ -580,4 +580,33 @@ input[type="datetime-local"] { min-height: 46px; }
 .link-btn {
   align-self: flex-start; background: transparent; border: 0; box-shadow: none; padding: 4px 0;
   color: var(--accent); font-weight: 600; font-size: 14px; backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+
+/* ---------- Крипта: обзор рынка и избранное ---------- */
+.ov-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.ov-grid > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ov-grid b { font-size: 18px; letter-spacing: -0.01em; }
+@media (max-width: 420px) { .ov-grid { grid-template-columns: 1fr 1fr; } .ov-grid .fg { grid-column: 1 / -1; } }
+.fg-bars { display: flex; align-items: flex-end; gap: 3px; height: 26px; margin-top: 4px; }
+.fg-bars i { flex: 1; max-width: 12px; border-radius: 3px; opacity: .85; }
+.ov-digest { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.08); }
+.ov-digest select { font: inherit; color: var(--text); background: var(--glass-bg); border: 1px solid var(--glass-border); border-radius: 12px; padding: 8px 10px; }
+.switch-row { display: flex; align-items: center; gap: 10px; font-weight: 600; cursor: pointer; }
+.switch-row input { width: 20px; height: 20px; accent-color: var(--accent); }
+.star {
+  padding: 0; width: 26px; height: 26px; font-size: 19px; line-height: 1; color: var(--muted);
+  background: transparent; border: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+.star.on { color: #ffc400; }
+.star.big { width: 40px; height: 40px; font-size: 28px; margin-left: auto; }
+
+.my-loc { flex-wrap: wrap; }
+.raion-pick { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px; margin-top: 8px; }
+.raion-pick p, .raion-pick button { grid-column: 1 / -1; margin: 0; }
+.link-btn.sm { font-size: 13px; padding: 2px 0; }
+
+.offline-bar {
+  position: fixed; left: 50%; top: calc(var(--safe-top) + 64px); transform: translateX(-50%); z-index: 30;
+  padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap;
+  color: #ffc400;
 }

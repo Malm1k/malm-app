@@ -2,14 +2,25 @@
 import { getDb } from './db.js';
 import { esc, toast } from './ui.js';
 
+// Без сети сессия может не обновиться — тогда работаем под последним известным пользователем
+const USER_KEY = 'malm.lastUser';
 export async function getUser() {
-  const db = await getDb();
-  if (!db) return null;
-  const { data } = await db.auth.getSession();
-  return data.session?.user ?? null;
+  let user = null;
+  try {
+    const db = await getDb();
+    if (!db) return null;
+    const { data } = await db.auth.getSession();
+    user = data.session?.user ?? null;
+  } catch { /* нет сети и библиотеки ещё нет в кэше */ }
+  try {
+    if (user) localStorage.setItem(USER_KEY, JSON.stringify({ id: user.id, email: user.email }));
+    else if (!navigator.onLine) return JSON.parse(localStorage.getItem(USER_KEY) || 'null');
+  } catch { /* приватный режим */ }
+  return user;
 }
 
 export async function signOut() {
+  try { localStorage.removeItem(USER_KEY); localStorage.removeItem('malm.outbox'); } catch { /* */ }
   const db = await getDb();
   await db?.auth.signOut();
 }
