@@ -29,7 +29,8 @@ export function fmtSize(b) {
 }
 
 let toastTimer;
-export function toast(msg, ms = 2200) {
+// action: { label, onClick } — кнопка в уведомлении (например «Отменить»)
+export function toast(msg, ms = 2200, action = null) {
   let t = document.getElementById('toast');
   if (!t) {
     t = document.createElement('div');
@@ -38,6 +39,14 @@ export function toast(msg, ms = 2200) {
     document.body.appendChild(t);
   }
   t.textContent = msg;
+  if (action) {
+    ms = Math.max(ms, 4500);
+    const b = document.createElement('button');
+    b.className = 'toast-act';
+    b.textContent = action.label;
+    b.onclick = () => { t.classList.remove('show'); action.onClick(); };
+    t.append(b);
+  }
   t.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), ms);
@@ -65,7 +74,7 @@ export function confirmSheet({ title, text, ok = 'Подтвердить', cance
     const b = e.target.closest('[data-ok]');
     if (!b) return;
     b.disabled = true;
-    b.textContent = 'Удаляю…';
+    b.textContent = 'Подожди…';
     try { await onOk?.(); } finally { close(); }
   });
 }

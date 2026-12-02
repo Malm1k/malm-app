@@ -295,7 +295,7 @@ function fmtTime(iso: string) {
 async function tickReminders() {
   const nowTs = Date.now();
   const { data: due, error } = await sb.from('reminders').select('*')
-    .eq('done', false).not('next_fire_at', 'is', null).lte('next_fire_at', new Date(nowTs).toISOString()).limit(200);
+    .eq('done', false).is('deleted_at', null).not('next_fire_at', 'is', null).lte('next_fire_at', new Date(nowTs).toISOString()).limit(200);
   if (error) throw error;
   let pushed = 0;
   for (const r of due ?? []) {
@@ -465,6 +465,22 @@ function ruPlace(title: string): string {
   return out;
 }
 
+// ---------------------------------------------------------------- корзина
+// Задачи и напоминания в корзине дольше 7 дней удаляются навсегда (раз в ~10 минут).
+let lastPurge = 0;
+async function purgeTrash() {
+  if (Date.now() - lastPurge < 10 * 60e3) return 0;
+  lastPurge = Date.now();
+  const cutoff = new Date(Date.now() - 7 * 86400e3).toISOString();
+  let n = 0;
+  for (const t of ['tasks', 'reminders']) {
+    const { data, error } = await sb.from(t).delete().lt('deleted_at', cutoff).select('id');
+    if (error) throw error;
+    n += data?.length ?? 0;
+  }
+  return n;
+}
+
 // ---------------------------------------------------------------- вход
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
@@ -487,13 +503,14 @@ Deno.serve(async (req) => {
     }
 
     if (!cron || cron !== secrets.cron_secret) return json({ error: 'forbidden' }, 403);
-    const [alerts, reminders, digest, queued] = await Promise.all([
+    const [alerts, reminders, digest, queued, trash] = await Promise.all([
       pollAlerts().catch((e) => `ошибка: ${e.message ?? e}`),
       tickReminders().catch((e) => `ошибка: ${e.message ?? e}`),
       cryptoDigest().catch((e) => `ошибка: ${e.message ?? e}`),
       pushQueue().catch((e) => `ошибка: ${e.message ?? e}`),
+      purgeTrash().catch((e) => `ошибка: ${e.message ?? e}`),
     ]);
-    return json({ alerts, reminders, digest, queued });
+    return json({ alerts, reminders, digest, queued, trash });
   } catch (e) {
     console.error(e);
     return json({ error: String((e as Error).message ?? e) }, 500);

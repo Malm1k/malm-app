@@ -114,7 +114,7 @@ async function api(path, ttl = TTL, retry = true) {
 // Полный список монет CoinGecko (~21 тыс.: id, тикер, название). Кэш на сутки в localStorage.
 // Нужен, потому что /search отдаёт не больше 25 совпадений и плохо ищет по тикерам.
 let allCoins = null;
-async function coinList() {
+export async function coinList() {
   if (allCoins) return allCoins;
   try {
     const c = JSON.parse(localStorage.getItem('malm.coinlist') || 'null');

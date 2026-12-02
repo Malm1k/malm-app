@@ -5,6 +5,7 @@ import { getUser, renderLogin } from '../auth.js';
 import { esc, timeAgo, toast } from '../ui.js';
 import { renderCurrencyWidget } from '../currency-widget.js';
 import { cachedSelect, mutate, cacheSet } from '../offline.js';
+import { alive, softDelete, trashButton, openTrash } from '../trash.js';
 
 let channel = null;
 let reload = null;   // перезагрузка списка после синхронизации офлайн-изменений
@@ -76,8 +77,9 @@ export default {
     };
 
     function draw() {
-      const open = tasks.filter((t) => !t.done);
-      const done = tasks.filter((t) => t.done).sort((a, b) => (b.done_at || '').localeCompare(a.done_at || ''));
+      const live = alive(tasks);
+      const open = live.filter((t) => !t.done);
+      const done = live.filter((t) => t.done).sort((a, b) => (b.done_at || '').localeCompare(a.done_at || ''));
       listEl.innerHTML = `
         <div class="card task-list">
           ${open.length ? open.map(row).join('') : '<p class="muted">Активных задач нет</p>'}
@@ -85,7 +87,8 @@ export default {
         ${done.length ? `
           <button class="secondary sm" id="show-done" style="margin:4px 0 12px">
             ${showDone ? 'Скрыть' : 'Показать'} выполненные (${done.length})</button>
-          ${showDone ? `<div class="card task-list done-list">${done.map(row).join('')}</div>` : ''}` : ''}`;
+          ${showDone ? `<div class="card task-list done-list">${done.map(row).join('')}</div>` : ''}` : ''}
+        ${trashButton(tasks)}`;
     }
 
     function row(t) {
@@ -114,6 +117,7 @@ export default {
 
     listEl.addEventListener('click', async (e) => {
       if (e.target.closest('#show-done')) { showDone = !showDone; return draw(); }
+      if (e.target.closest('[data-trash]')) return openTrash({ table: 'tasks', rows: tasks, label: (t) => t.title, after: draw });
       const actEl = e.target.closest('[data-act]');
       if (!actEl) return;
       const id = actEl.closest('.task')?.dataset.id;
@@ -143,12 +147,8 @@ export default {
         draw();
         await upd(id, { title, description });
       } else if (act === 'del') {
-        tasks = tasks.filter((x) => x.id !== id);
         editing = null;
-        draw();
-        save();
-        const res = await mutate({ table: 'tasks', op: 'delete', id });
-        if (res.error) toast(res.error.message);
+        await softDelete({ table: 'tasks', rows: tasks, row: t, after: draw });
       }
     });
 

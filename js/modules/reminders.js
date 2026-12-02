@@ -11,6 +11,7 @@ import { getUser, renderLogin } from '../auth.js';
 import { esc, toast } from '../ui.js';
 import { renderPushCard, pushStatus } from '../push.js';
 import { cachedSelect, mutate, cacheSet } from '../offline.js';
+import { alive, softDelete, trashButton, openTrash } from '../trash.js';
 import { local, fromLocal, initialSchedule, advanceRepeat, computeNext, fmtWhen, toInput, fromInput } from '../schedule.js';
 
 let channel = null;
@@ -169,21 +170,23 @@ export default {
       const N = local(now);
       const endToday = fromLocal(N.y, N.m, N.d + 1, 0, 0);
       const endTomorrow = fromLocal(N.y, N.m, N.d + 2, 0, 0);
-      const open = items.filter((r) => !r.done);
+      const live = alive(items);
+      const open = live.filter((r) => !r.done);
       const groups = [
         ['Просрочено', open.filter((r) => new Date(r.due_at) < now)],
         ['Сегодня', open.filter((r) => { const t = +new Date(r.due_at); return t >= now && t < endToday; })],
         ['Завтра', open.filter((r) => { const t = +new Date(r.due_at); return t >= endToday && t < endTomorrow; })],
         ['Позже', open.filter((r) => +new Date(r.due_at) >= endTomorrow)],
       ].filter(([, g]) => g.length);
-      const done = items.filter((r) => r.done);
+      const done = live.filter((r) => r.done);
 
       listEl.innerHTML = (groups.length ? groups.map(([name, g]) => `
           <div class="group-title ${name === 'Просрочено' ? 'down' : ''}">${name}</div>
           <div class="card rem-list">${g.map(row).join('')}</div>`).join('')
         : '<div class="card"><p class="muted">Напоминаний нет. Создай первое выше</p></div>')
         + (done.length ? `<button class="secondary sm" id="show-done" style="margin:4px 0 12px">${showDone ? 'Скрыть' : 'Показать'} выполненные (${done.length})</button>
-          ${showDone ? `<div class="card rem-list">${done.map(row).join('')}</div>` : ''}` : '');
+          ${showDone ? `<div class="card rem-list">${done.map(row).join('')}</div>` : ''}` : '')
+        + trashButton(items);
     }
 
     function row(r) {
@@ -216,6 +219,7 @@ export default {
 
     listEl.addEventListener('click', async (e) => {
       if (e.target.closest('#show-done')) { showDone = !showDone; return drawList(); }
+      if (e.target.closest('[data-trash]')) return openTrash({ table: 'reminders', rows: items, label: (r) => r.title, after: drawList });
       const box = e.target.closest('.rem');
       if (!box) return;
       const r = items.find((x) => x.id === box.dataset.id);
@@ -253,12 +257,8 @@ export default {
         if (!wasDone && r.repeat !== 'none') toast(`Готово ✓ Следующий раз: ${fmtWhen(upd.due_at)}`);
         load();
       } else if (act === 'del') {
-        items = items.filter((x) => x.id !== r.id);
-        cacheSet('reminders', items);
-        const res = await mutate({ table: 'reminders', op: 'delete', id: r.id });
-        if (res.error) return toast(res.error.message);
         if (editing === r.id) { editing = null; reset(); drawEditor(); }
-        load();
+        await softDelete({ table: 'reminders', rows: items, row: r, after: drawList });
       } else if (act === 'edit') {
         editing = r.id;
         Object.assign(form, {

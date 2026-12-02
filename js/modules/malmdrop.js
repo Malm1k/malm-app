@@ -6,6 +6,7 @@ import { icon, dot } from '../icons.js';
 import { getDb } from '../db.js';
 import { getUser, renderLogin } from '../auth.js';
 import { esc, deviceName, timeAgo, fmtSize, toast, confirmSheet } from '../ui.js';
+import { openRoomSheet } from '../open-room.js';
 
 const CHUNK = 45 * 1024 * 1024;
 const MAX_FILE = 500 * 1024 * 1024;
@@ -25,6 +26,11 @@ export default {
     const db = await getDb();
 
     el.innerHTML = `
+      <div class="quick-row">
+        <button type="button" class="quick" id="paste-send">${icon('clipboard')}<span>Вставить <br>из буфера</span></button>
+        <button type="button" class="quick" id="copy-last">${icon('copy')}<span>Скопировать <br>последнее</span></button>
+        <button type="button" class="quick" id="open-room">${icon('globe')}<span>MalmDrop <br>Open</span></button>
+      </div>
       <div class="card">
         <form id="drop-form" class="stack">
           <textarea name="body" rows="3" placeholder="Текст или ссылка…"></textarea>
@@ -48,12 +54,12 @@ export default {
     const zone = el.querySelector('#zone');
     const prog = el.querySelector('#prog');
     const fileInput = form.files;
-    const defaultLabel = `＋ Выбрать файлы или перетащить сюда (до ${MAX_FILE / 1048576} МБ)`;
+    const defaultLabel = `Выбрать файлы или перетащить сюда (до ${MAX_FILE / 1048576} МБ)`;
 
     // Выбранные файлы копятся: можно выбирать несколько раз и перетаскивать пачками
     let picked = [];
     const showPicked = () => {
-      el.querySelector('#zone-label').textContent = picked.length ? '＋ Добавить ещё файлы' : defaultLabel;
+      el.querySelector('#zone-label').innerHTML = icon('plus') + ' ' + (picked.length ? 'Добавить ещё файлы' : defaultLabel);
       el.querySelector('#picked').innerHTML = picked.map((f, i) => `
         <span class="pick-item"><span class="pick-name">${esc(f.name)}</span>
           <span class="muted small">${fmtSize(f.size)}</span>
@@ -135,7 +141,7 @@ export default {
         }
         showPicked();
         if (failed.length) toast(`Отправлено ${done} из ${files.length}. Не вышло: ${failed.join('; ')}`, 6000);
-        else toast(files.length > 1 ? `Отправлено файлов: ${done} ✓` : 'Отправлено ✓');
+        else toast(files.length > 1 ? `Отправлено файлов: ${done}` : 'Отправлено на все устройства');
         await load();
       } catch (err) {
         console.error(err);
@@ -144,6 +150,48 @@ export default {
         setProgress(null, 'Отправить на все устройства');
         btn.disabled = false;
       }
+    });
+
+    // Буфер обмена в одно касание: вставить → сразу отправить на все устройства
+    el.querySelector('#paste-send').addEventListener('click', async () => {
+      try {
+        if (navigator.clipboard.read) {
+          const clip = await navigator.clipboard.read();
+          for (const it of clip) {
+            const type = it.types.find((t) => t.startsWith('image/'));
+            if (type) {
+              const blob = await it.getType(type);
+              const ext = type.split('/')[1].replace('jpeg', 'jpg');
+              const stamp = new Date().toLocaleString('sv').replace(/[: ]/g, '-');
+              picked.push(new File([blob], `clipboard-${stamp}.${ext}`, { type }));
+              showPicked();
+              return form.requestSubmit();
+            }
+          }
+        }
+        const text = (await navigator.clipboard.readText()).trim();
+        if (!text) return toast('Буфер обмена пуст');
+        form.body.value = text;
+        form.requestSubmit();
+      } catch (e) {
+        console.warn(e);
+        toast('Нет доступа к буферу — разреши вставку или вставь вручную (Ctrl+V)', 4000);
+        form.body.focus();
+      }
+    });
+    // Скопировать самый свежий текст (без ожидания сети — для iOS важно)
+    el.querySelector('#copy-last').addEventListener('click', async () => {
+      const last = [...byId.values()].find((d) => d.kind === 'text');
+      if (!last) return toast('Текстов пока нет');
+      try { await navigator.clipboard.writeText(last.body); toast('Скопировано: ' + last.body.slice(0, 40)); }
+      catch { toast('Не удалось скопировать'); }
+    });
+    el.querySelector('#open-room').addEventListener('click', () => openRoomSheet(db));
+    // Ctrl+V на странице с картинкой/файлом — добавить к отправке
+    el.addEventListener('paste', (e) => {
+      const files = [...(e.clipboardData?.files || [])];
+      if (files.length && e.target !== form.body) { e.preventDefault(); addFiles(files); }
+      else if (files.length && !e.clipboardData.getData('text')) { e.preventDefault(); addFiles(files); }
     });
 
     // Полная очистка — с подтверждением
