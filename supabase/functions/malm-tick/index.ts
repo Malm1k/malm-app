@@ -517,9 +517,76 @@ async function purgeTrash() {
   return n;
 }
 
+// ---------------------------------------------------------------- Siri: «статус тревоги»
+// GET …/malm-tick?siri=ТОКЕН → обычный текст для «Команд» iPhone (действие «Произнести текст»).
+// Токен личный (таблица siri_tokens), без входа в аккаунт; по нему видны только твои зоны.
+const plural = (n: number, one: string, few: string, many: string) =>
+  n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many;
+function spokenDur(fromIso: string | null) {
+  if (!fromIso) return '';
+  const m = Math.max(0, Math.round((Date.now() - new Date(fromIso).getTime()) / 60000));
+  const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
+  const parts = [
+    d && `${d} ${plural(d, 'день', 'дня', 'дней')}`,
+    h && `${h} ${plural(h, 'час', 'часа', 'часов')}`,
+    (mm || !m) && `${mm} ${plural(mm, 'минуту', 'минуты', 'минут')}`,
+  ].filter(Boolean);
+  return parts.join(' ');
+}
+const noEmoji = (t: string) => t.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '').replace(/\s{2,}/g, ' ').trim();
+
+async function siriStatus(token: string): Promise<string> {
+  const { data: tok } = await sb.from('siri_tokens').select('user_id').eq('token', token).maybeSingle();
+  if (!tok) return 'Ссылка для Siri недействительна. Открой MALM, раздел Война, и скопируй новую.';
+  const [{ data: subs }, { data: rows }] = await Promise.all([
+    sb.from('alert_locations').select('*').eq('user_id', tok.user_id).order('created_at'),
+    sb.from('alert_state').select('*').not('level', 'is', null),
+  ]);
+  if (!subs?.length) return 'У тебя не выбрано ни одного места для тревог. Добавь его в MALM, в разделе Война.';
+  const m = new Map<string, Row>(); for (const r of rows ?? []) m.set(r.key, r as Row);
+  const lines: string[] = [];
+  let calm = 0;
+  for (const s of subs) {
+    const keys = [s.location_uid, ...(s.parents ?? [])];
+    let level: string | null = null; const threats = new Set<string>(); let since: string | null = null;
+    for (const k of keys) {
+      const r = m.get(k);
+      if (!r?.level) continue;
+      if (!level || RANK[r.level] > RANK[level]) level = r.level;
+      r.threats.forEach((t) => threats.add(t));
+      const st = r.started_at || r.changed_at || null;
+      if (st && (!since || st < since)) since = st;
+    }
+    const place = ruPlace(s.title);
+    if (!level) {
+      // Выбрана область целиком, а тревога только в части её районов — назовём их
+      const part = (rows ?? []).filter((r) => r.oblast_uid === s.location_uid && r.location_type === 'raion');
+      if (part.length) {
+        const red = part.some((r) => r.level === 'red');
+        lines.push(`${place}: тревога не по всей области, но ${red ? 'есть красная' : 'жёлтая'} в ${part.length} ${plural(part.length, 'районе', 'районах', 'районах')}: ${part.map((r) => ruPlace(r.title)).join(', ')}.`);
+        continue;
+      }
+      calm++; lines.push(`${place}: тревоги нет.`); continue;
+    }
+    const danger = level === 'red' || [...threats].some((t) => DANGER.has(t));
+    const tl = [...threats].filter((x) => THREAT_RU[x]).map((x) => noEmoji(THREAT_RU[x])).join(', ');
+    const d = spokenDur(since);
+    lines.push(`${place}: ${danger ? 'красная тревога, особо опасный уровень угрозы' : 'жёлтая тревога, обычный уровень угрозы'}${tl ? `, угроза: ${tl}` : ''}${d ? `, длится ${d}` : ''}.`);
+  }
+  if (calm === subs.length) return subs.length === 1 ? lines[0] : `Во всех твоих зонах тревоги нет: ${subs.map((s) => ruPlace(s.title)).join(', ')}.`;
+  // Сначала зоны с тревогой
+  return lines.sort((a, b) => Number(a.includes('тревоги нет')) - Number(b.includes('тревоги нет'))).join(' ');
+}
+
 // ---------------------------------------------------------------- вход
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  const siri = new URL(req.url).searchParams.get('siri');
+  if (req.method === 'GET' && siri) {
+    let text: string;
+    try { text = await siriStatus(siri.slice(0, 100)); } catch (e) { console.error(e); text = 'Не удалось получить статус тревоги. Попробуй ещё раз.'; }
+    return new Response(text, { headers: { ...CORS, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+  }
   try {
     const secrets = await loadSecrets();
     await ensureVapid(secrets);

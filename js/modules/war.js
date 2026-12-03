@@ -17,6 +17,7 @@ function summarize(list) {
 import { VIEWBOX, OBLASTS, RAIONS } from '../data/ukraine-map.js';
 import { ruPlace, OBLAST_RU } from '../i18n-ua.js';
 import { renderPushCard } from '../push.js';
+import { renderSiriCard } from '../siri.js';
 
 let channel = null;
 let hromadaData = null;   // ленивый слой громад (js/data/hromadas.json)
@@ -125,6 +126,7 @@ export default {
           <p class="small muted">Для области — тревога по всей области. Для района/громады — ещё и тревога всей области.</p>
         </div>
         <div id="push" style="margin-top:14px"></div>
+        <div id="siri" class="siri-card"></div>
       </div>
 
       <div class="card">
@@ -669,6 +671,7 @@ export default {
     });
 
     renderPushCard(el.querySelector('#push'));
+    renderSiriCard(el.querySelector('#siri'), db);
     await loadState();
     await loadMine();
 

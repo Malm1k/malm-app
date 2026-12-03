@@ -1,7 +1,7 @@
 // Service worker MALM.
 // При каждом изменении файлов приложения увеличивай CACHE_VERSION,
 // чтобы на телефонах подтянулась новая версия.
-const CACHE_VERSION = 'malm-v0.9.4';
+const CACHE_VERSION = 'malm-v0.9.5';
 const LIB_CACHE = 'malm-libs-v1';   // библиотеки с esm.sh (supabase-js, графики) — для работы без сети
 
 const ASSETS = [
@@ -16,6 +16,7 @@ const ASSETS = [
   './js/offline.js',
   './js/icons.js',
   './js/targets.js',
+  './js/siri.js',
   './js/search.js',
   './js/trash.js',
   './js/open-room.js',

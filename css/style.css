@@ -847,3 +847,12 @@ button, .btn { line-height: 1.25; }
 .t-credit { display: block; font-size: 11px; margin: -2px 2px 6px; text-decoration: underline; text-underline-offset: 2px; }
 .t-near { color: #ffb14a; }
 .t-near.in { color: #ff6b7d; font-weight: 600; }
+.siri-card { margin-top: 14px; border-top: 1px solid var(--glass-border); }
+.siri-head {
+  display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 12px 2px 8px; min-height: 0;
+  background: none; border: 0; box-shadow: none; border-radius: 0; color: var(--text); font-weight: 500; text-align: left;
+}
+.siri-head .i { color: var(--accent-2); }
+.siri-steps { padding-left: 20px; margin: 8px 0 12px; line-height: 1.55; }
+.siri-steps li + li { margin-top: 3px; }
+.siri-out { margin-top: 10px; color: var(--text); }
