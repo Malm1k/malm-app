@@ -856,3 +856,10 @@ button, .btn { line-height: 1.25; }
 .siri-steps { padding-left: 20px; margin: 8px 0 12px; line-height: 1.55; }
 .siri-steps li + li { margin-top: 3px; }
 .siri-out { margin-top: 10px; color: var(--text); }
+/* Поля не вылезают за край карточки (на iPhone поле даты/времени шире 100% по умолчанию) */
+input, textarea, select { box-sizing: border-box; max-width: 100%; min-width: 0; }
+input[type="datetime-local"], input[type="date"], input[type="time"] {
+  -webkit-appearance: none; appearance: none; display: block; width: 100%; text-align: left;
+}
+input[type="datetime-local"]::-webkit-date-and-time-value, input[type="date"]::-webkit-date-and-time-value { text-align: left; }
+.stack > * { min-width: 0; }

@@ -24,6 +24,11 @@ let hromadaData = null;   // ленивый слой громад (js/data/hroma
 
 const OBL_BY_UID = Object.fromEntries(OBLASTS.map((o) => [String(o.uid), o]));
 const RAION_BY_KEY = Object.fromEntries(RAIONS.map((r) => [r.k, r]));
+// В картах OCHA Чернобыльская зона — отдельный контур, а для тревог она часть Вышгородского района
+// (так на официальной карте): закрашиваем её вместе с районом, нажатие показывает статус района.
+const PART_OF = { '14|Чорнобильська зона відчуження': '14|Вишгородський район' };
+const PARTS = {};
+for (const [k, parent] of Object.entries(PART_OF)) (PARTS[parent] ||= []).push(k);
 const THREAT_RU = {
   ballistic_missiles: 'баллистика', mig31k_departure: 'МиГ-31К', cruise_missiles: 'крылатые ракеты',
   unspecified_missiles: 'ракеты', strategic_aircraft_activity: 'стратег. авиация', tactic_aircraft_activity: 'такт. авиация',
@@ -94,7 +99,7 @@ export default {
           <g class="l-obl"></g>
           <g class="l-raion"></g>
           <g class="l-hrom"></g>
-          <g class="l-lines">${RAIONS.filter((r) => r.k.includes('|')).map((r) => `<path d="${r.d}"/>`).join('')}</g>
+          <g class="l-lines">${RAIONS.filter((r) => r.k.includes('|') && !PART_OF[r.k] && !PARTS[r.k]).map((r) => `<path d="${r.d}"/>`).join('')}</g>
           <g class="l-border">${OBLASTS.map((o) => `<path data-u="${o.uid}" d="${o.d}"/>`).join('')}</g>
           <g class="l-targets" ${ui.targets === false ? 'display="none"' : ''}></g>
         </svg>
@@ -153,7 +158,8 @@ export default {
       }).join('');
       svg.querySelector('.l-raion').innerHTML = pick('raion').map((s) => {
         const r = RAION_BY_KEY[s.key];
-        return r ? `<path class="${s.level}" data-k="${esc(s.key)}" d="${r.d}"/>` : '';
+        const extra = (PARTS[s.key] || []).map((k) => `<path class="${s.level}" data-k="${esc(s.key)}" d="${RAION_BY_KEY[k].d}"/>`).join('');
+        return r ? `<path class="${s.level}" data-k="${esc(s.key)}" d="${r.d}"/>${extra}` : '';
       }).join('');
       const hro = pick('hromada');
       if (hro.length) {
@@ -175,7 +181,7 @@ export default {
       const p = e.target.closest('path[data-k]');
       if (!p) return;
       const info = el.querySelector('#map-info');
-      const k = p.dataset.k;
+      const k = PART_OF[p.dataset.k] || p.dataset.k;
       const isH = k.endsWith('громада');
       const H = isH ? await loadHromadas() : null;
       const raionKey = isH ? H.byKey[k]?.r : RAION_BY_KEY[k] ? k : null;
@@ -569,7 +575,7 @@ export default {
           </span>
           ${isObl && ui.pick === l.location_uid ? `<div class="raion-pick">
             <p class="small muted">Отметь свой район (можно несколько) — уведомления будут только по нему, плюс тревоги на всю область.</p>
-            ${RAIONS.filter((r) => String(r.o) === l.location_uid && r.k.includes('|')).sort((a, b) => (a.ru || '').localeCompare(b.ru || '', 'ru'))
+            ${RAIONS.filter((r) => String(r.o) === l.location_uid && r.k.includes('|') && !PART_OF[r.k]).sort((a, b) => (a.ru || '').localeCompare(b.ru || '', 'ru'))
               .map((r) => `<label class="loc"><input type="checkbox" value="${esc(r.k)}"><span>${esc(r.ru || r.k.split('|')[1])}</span></label>`).join('')}
             <button class="sm" data-apply="${l.id}" style="margin-top:8px">Заменить область на выбранные районы</button>
           </div>` : ''}
@@ -622,7 +628,7 @@ export default {
           ru: o.ru, kind: o.uid === 31 || o.uid === 30 ? 'город' : 'область', parents: [], rank: 0 });
       }
       for (const r of RAIONS) {
-        if (!r.k.includes('|')) continue;
+        if (!r.k.includes('|') || PART_OF[r.k]) continue;
         const t = r.k.split('|')[1];
         items.push({ key: r.k, title: t, ru: r.ru || ruPlace(t), kind: 'район', parents: [String(r.o)], sub: oblName(r.o), rank: 1 });
       }
