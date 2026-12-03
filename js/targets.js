@@ -45,26 +45,52 @@ export async function fetchTargets() {
   return list;
 }
 
-// Рисует цели в <g class="l-targets">. px — сколько единиц карты в одном пикселе экрана
-export function drawTargets(g, list, px) {
-  const r = 8 * px;
-  g.innerHTML = list.filter((t) => !t.areaOnly && t.lat && t.lon).slice().reverse().map((t) => {
+// Группировка: цели ближе ~14 px на экране сливаются в одну метку с общим числом.
+// При приближении карты px уменьшается — группы распадаются на отдельные цели.
+export function cluster(list, px) {
+  const pts = list.filter((t) => !t.areaOnly && t.lat && t.lon).map((t) => {
     const [x, y] = project(t.lon, t.lat);
-    const trail = (t.trail || []).map((p) => project(p.lon, p.lat).map((v) => v.toFixed(1)).join(',')).join(' ');
-    const unc = t.uncertaintyKm ? kmToUnits(Math.min(t.uncertaintyKm, 60)) : 0;
-    const arrow = t.heading != null
-      ? `<path class="t-arrow" transform="rotate(${t.heading.toFixed(0)})" style="stroke-width:${(1.4 * px).toFixed(2)}" d="M0,${(-r * 2.5).toFixed(1)} L${(r * 0.85).toFixed(1)},${(-r * 1.05).toFixed(1)} L${(-r * 0.85).toFixed(1)},${(-r * 1.05).toFixed(1)}Z"/>` : '';
-    return `<g class="t ${kindOf(t)} ${t.status === 'stale' ? 'stale' : ''}" data-t="${esc(t.id)}">
-      ${trail && (t.trail || []).length > 1 ? `<polyline class="t-trail-bg" points="${trail}" style="stroke-width:${(4.2 * px).toFixed(2)}"/>
-        <polyline class="t-trail" points="${trail}" style="stroke-width:${(2 * px).toFixed(2)}"/>` : ''}
-      <g transform="translate(${x.toFixed(1)},${y.toFixed(1)})">
-        ${unc > r * 2 ? `<circle class="t-unc" r="${unc.toFixed(1)}"/>` : ''}
-        <circle class="t-pulse" r="${r.toFixed(1)}"/>
-        ${arrow}
-        <circle class="t-halo" r="${(r + 2.2 * px).toFixed(1)}"/>
-        <circle class="t-dot" r="${r.toFixed(1)}" style="stroke-width:${(1.6 * px).toFixed(2)}"/>
-        ${t.count > 1 ? `<text class="t-n" y="${(r * 0.36).toFixed(1)}" style="font-size:${(r * 1.15).toFixed(1)}px">${t.count > 9 ? '9+' : t.count}</text>` : ''}
-        <circle class="t-hit" r="${(r * 2.2).toFixed(1)}"/>
-      </g></g>`;
+    return { t, x, y };
+  });
+  const out = [];
+  const near = 14 * px;
+  for (const p of pts) {   // list уже отсортирован по опасности — первая цель задаёт цвет группы
+    const c = out.find((c) => Math.hypot(c.x - p.x, c.y - p.y) < near);
+    if (c) { c.items.push(p.t); c.n += p.t.count > 1 ? p.t.count : 1; }
+    else out.push({ x: p.x, y: p.y, items: [p.t], n: p.t.count > 1 ? p.t.count : 1 });
+  }
+  return out;
+}
+
+// Рисует цели в <g class="l-targets">. px — сколько единиц карты в одном пикселе экрана,
+// поэтому значки одного размера на экране при любом приближении. sel — id выбранной цели.
+export function drawTargets(g, list, px, sel = null) {
+  const groups = cluster(list, px);
+  const f = (v) => v.toFixed(2);
+  const trails = list.filter((t) => !t.areaOnly && (t.trail || []).length > 1).map((t) => {
+    const pts = t.trail.map((p) => project(p.lon, p.lat).map(f).join(',')).join(' ');
+    return `<polyline class="t-trail-bg" points="${pts}" style="stroke-width:${f(3 * px)}"/>
+      <polyline class="t-trail ${kindOf(t)} ${t.id === sel ? 'sel' : ''}" points="${pts}" style="stroke-width:${f((t.id === sel ? 2 : 1.3) * px)}"/>`;
   }).join('');
+  const marks = groups.slice().reverse().map((c, i) => {
+    const t = c.items[0];
+    const single = c.items.length === 1;
+    const r = (c.n > 1 ? 7 : 5) * px;
+    const isSel = single && t.id === sel;
+    const unc = isSel && t.uncertaintyKm ? kmToUnits(Math.min(t.uncertaintyKm, 60)) : 0;
+    const arrow = single && t.heading != null
+      ? `<path class="t-arrow" transform="rotate(${t.heading.toFixed(0)})" style="stroke-width:${f(1 * px)}" d="M0,${f(-r - 6.5 * px)} L${f(3.2 * px)},${f(-r - 1.2 * px)} L${f(-3.2 * px)},${f(-r - 1.2 * px)}Z"/>` : '';
+    return `<g class="t ${kindOf(t)} ${single && t.status === 'stale' ? 'stale' : ''} ${isSel ? 'sel' : ''}" data-c="${groups.length - 1 - i}"
+        transform="translate(${f(c.x)},${f(c.y)})">
+        ${unc ? `<circle class="t-unc" r="${f(unc)}" style="stroke-width:${f(px)}"/>` : ''}
+        ${t.type === 'ballistic' || t.type === 'missile' ? `<circle class="t-pulse" r="${f(r)}"/>` : ''}
+        ${arrow}
+        <circle class="t-halo" r="${f(r + 1.5 * px)}"/>
+        <circle class="t-dot" r="${f(r)}" style="stroke-width:${f(1.2 * px)}"/>
+        ${c.n > 1 ? `<text class="t-n" y="${f(3.4 * px)}" style="font-size:${f(9.5 * px)}px">${c.n > 99 ? '99+' : c.n}</text>` : ''}
+        <circle class="t-hit" r="${f(r + 9 * px)}"/>
+      </g>`;
+  }).join('');
+  g.innerHTML = trails + marks;
+  return groups;
 }

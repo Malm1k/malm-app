@@ -146,11 +146,11 @@ function start() {
       const meta = `<div class="muted small">${esc(it.sender || 'гость')} · ${timeAgo(it.created_at)}</div>`;
       if (it.kind === 'text') {
         const linkified = esc(it.body).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
-        return `<div class="card drop" data-id="${it.id}"><div class="drop-text">${linkified}</div>${meta}
+        return `<div class="card drop" data-id="${it.id}" draggable="true"><div class="drop-text">${linkified}</div>${meta}
           <div class="btn-row"><button class="secondary sm" data-copy>${icon('copy')} Копировать</button>
           <button class="secondary sm" data-del aria-label="Удалить">${icon('trash')}</button></div></div>`;
       }
-      return `<div class="card drop" data-id="${it.id}">
+      return `<div class="card drop" data-id="${it.id}" ${it.chunks <= 1 && it.url ? 'draggable="true"' : ''}>
         ${isImg ? `<a href="${esc(it.url)}" target="_blank" rel="noopener"><img class="drop-img" src="${esc(it.url)}" alt="" loading="lazy"></a>` : ''}
         <div class="drop-file">${icon(isImg ? 'image' : 'file')}<b>${esc(it.name)}</b><span class="muted small">${fmtSize(it.size)}</span></div>
         ${meta}
@@ -178,6 +178,16 @@ function start() {
       loading = false;
     }
   }
+
+  // ПК (Chrome/Edge): карточку файла можно перетащить в папку или другое приложение как настоящий файл
+  list.addEventListener('dragstart', (e) => {
+    const it = items.find((x) => x.id === e.target.closest('.drop')?.dataset.id);
+    if (!it) return;
+    if (it.kind === 'text') return e.dataTransfer.setData('text/plain', it.body);
+    if (!it.url) return;
+    e.dataTransfer.setData('DownloadURL', `${it.mime || 'application/octet-stream'}:${(it.name || 'file').replace(/:/g, '_')}:${it.url}`);
+    e.dataTransfer.setData('text/uri-list', it.url);
+  });
 
   list.addEventListener('click', async (e) => {
     const card = e.target.closest('.drop');

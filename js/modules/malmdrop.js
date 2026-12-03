@@ -221,6 +221,7 @@ export default {
 
     const ready = new Map();   // id → File, уже скачанный и готовый к сохранению
     let thumbs = {};            // id → ссылка на превью картинки
+    let signed = {};            // id → подписанная ссылка на файл (для перетаскивания)
     let byId = new Map();       // id → запись drops (чтобы не ходить в базу по нажатию)
 
     async function load() {
@@ -239,12 +240,19 @@ export default {
         `Занято ${fmtSize(used)} из ${fmtSize(QUOTA)} · хранится ${KEEP_DAYS} дней`;
       el.querySelector('#clear-all').hidden = !items.length;
 
-      // Превью для картинок (подписанные ссылки на час, одним запросом)
-      const imgs = items.filter((d) => d.kind === 'file' && d.chunks <= 1 && /^image\//.test(d.mime || ''));
+      // Подписанные ссылки на час (одним запросом) — для превью картинок и перетаскивания файлов на ПК
+      const singles = items.filter((d) => d.kind === 'file' && d.chunks <= 1);
       thumbs = {};
-      if (imgs.length) {
-        const { data: urls } = await db.storage.from('drops').createSignedUrls(imgs.map((d) => d.file_path), 3600);
-        (urls || []).forEach((u, i) => { if (u.signedUrl) thumbs[imgs[i].id] = u.signedUrl; });
+      signed = {};
+      if (singles.length) {
+        try {
+          const { data: urls } = await db.storage.from('drops').createSignedUrls(singles.map((d) => d.file_path), 3600);
+          (urls || []).forEach((u, i) => {
+            if (!u.signedUrl) return;
+            signed[singles[i].id] = u.signedUrl;
+            if (/^image\//.test(singles[i].mime || '')) thumbs[singles[i].id] = u.signedUrl;
+          });
+        } catch (e) { console.warn('signed urls', e); }   // без превью и перетаскивания, но список покажем
       }
 
       list.innerHTML = items.length
@@ -266,12 +274,60 @@ export default {
       const isReady = ready.has(d.id);
       const actions = d.kind === 'text'
         ? `<button class="secondary sm" data-act="copy" data-id="${d.id}">${icon('copy')} Копировать</button>`
-        : `<button class="${isReady ? '' : 'secondary '}sm" data-act="open" data-id="${d.id}">${isReady ? `${icon('share')} Сохранить` : `${icon('download')} Скачать`}</button>`;
-      return `<div class="card drop">
+        : `<button class="${isReady ? '' : 'secondary '}sm" data-act="open" data-id="${d.id}">${isReady ? `${icon('share')} Сохранить` : `${icon('download')} Скачать`}</button>`
+          + (thumbs[d.id] && navigator.clipboard?.write && window.ClipboardItem ? `<button class="secondary sm" data-act="copyimg" data-id="${d.id}">${icon('copy')} Копировать</button>` : '');
+      // На ПК карточку можно перетащить: файл — в папку/другое приложение, текст — в любое поле
+      const drag = d.kind === 'text' || signed[d.id] ? `draggable="true" data-drag="${d.id}"` : '';
+      return `<div class="card drop" ${drag}>
         ${content}
         <div class="drop-foot">${meta}<span class="btn-row">${actions}
           <button class="secondary sm" data-act="del" data-id="${d.id}" aria-label="Удалить">${icon('trash')}</button></span></div>
       </div>`;
+    }
+
+    // ---------- перетаскивание на ПК ----------
+    // Chrome/Edge: DownloadURL — файл «бросается» как настоящий файл (в папку, Telegram, Claude и т.д.).
+    // Небольшие файлы заранее скачиваются при наведении, чтобы приложить их к перетаскиванию как File.
+    const blobs = new Map();
+    list.addEventListener('mouseover', (e) => {
+      const card = e.target.closest('[data-drag]');
+      const d = card && byId.get(card.dataset.drag);
+      if (!d || d.kind !== 'file' || blobs.has(d.id) || !signed[d.id] || d.file_size > 15 * 1024 * 1024) return;
+      blobs.set(d.id, null);
+      fetch(signed[d.id]).then((r) => r.blob())
+        .then((b) => blobs.set(d.id, new File([b], d.file_name, { type: d.mime || b.type || 'application/octet-stream' })))
+        .catch(() => blobs.delete(d.id));
+    });
+    list.addEventListener('dragstart', (e) => {
+      const card = e.target.closest('[data-drag]');
+      const d = card && byId.get(card.dataset.drag);
+      if (!d) return;
+      const dt = e.dataTransfer;
+      dt.effectAllowed = 'copy';
+      if (d.kind === 'text') { dt.setData('text/plain', d.body); return; }
+      const url = signed[d.id];
+      dt.setData('DownloadURL', `${d.mime || 'application/octet-stream'}:${d.file_name.replace(/:/g, '_')}:${url}`);
+      dt.setData('text/uri-list', url);
+      const f = blobs.get(d.id);
+      if (f) { try { dt.items.add(f); } catch { /* браузер не разрешает прикладывать файлы */ } }
+    });
+
+    // Картинку — в буфер обмена (потом Ctrl+V / ⌘V в Claude, Telegram и т.п.)
+    async function copyImage(d) {
+      const png = (async () => {
+        const b = blobs.get(d.id) || await fetch(signed[d.id] || thumbs[d.id]).then((r) => r.blob());
+        if (b.type === 'image/png') return b;
+        const bmp = await createImageBitmap(b);
+        const c = Object.assign(document.createElement('canvas'), { width: bmp.width, height: bmp.height });
+        c.getContext('2d').drawImage(bmp, 0, 0);
+        return new Promise((res) => c.toBlob(res, 'image/png'));
+      })();
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+        toast('Картинка скопирована — вставь через Ctrl+V');
+      } catch (e) {
+        toast('Не удалось скопировать картинку');
+      }
     }
 
     const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -342,6 +398,8 @@ export default {
         catch { toast('Не удалось скопировать'); }
       } else if (b.dataset.act === 'open') {
         await onDownload(d, b);
+      } else if (b.dataset.act === 'copyimg') {
+        await copyImage(d);
       } else if (b.dataset.act === 'del') {
         ready.delete(id);
         await remove(d);

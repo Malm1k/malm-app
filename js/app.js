@@ -25,12 +25,17 @@ async function route() {
   document.title = `${mod.title} · MALM`;
   tabbar.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.dataset.id === mod.id));
 
+  // Каждый экран рисуется в свой контейнер: если пользователь ушёл на другую вкладку, пока старый экран
+  // ещё грузился, старый код пишет в оторванный от страницы контейнер и ничего не ломает.
   view.innerHTML = '';
+  const box = document.createElement('div');
+  box.className = 'screen';
+  view.append(box);
   try {
-    await mod.render(view);
+    await mod.render(box);
   } catch (err) {
     console.error(err);
-    view.innerHTML = `<div class="card"><h2>Ошибка</h2><p>${String(err.message || err)}</p></div>`;
+    if (box.isConnected) box.innerHTML = `<div class="card"><h2>Ошибка</h2><p>${String(err.message || err).slice(0, 300)}</p></div>`;
   }
   window.scrollTo(0, 0);
 }

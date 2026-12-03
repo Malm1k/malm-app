@@ -306,7 +306,7 @@ a.btn.secondary {
   border-color: var(--glass-border);
   box-shadow: inset 0 1px 0 var(--glass-hl), var(--glass-shadow);
 }
-button.sm { padding: 7px 14px; font-size: 14px; }
+button.sm, .btn.sm { padding: 7px 14px; font-size: 14px; }
 button:disabled { opacity: 0.6; }
 textarea { resize: vertical; min-height: 84px; }
 
@@ -346,13 +346,19 @@ textarea { resize: vertical; min-height: 84px; }
 
 /* ---------- Карта тревог ---------- */
 .map-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.map-wrap { position: relative; border-radius: 14px; overflow: hidden; }
 .ua-map { width: 100%; height: auto; display: block; touch-action: manipulation; }
+.ua-map.zoomed { touch-action: none; cursor: grab; }
+.ua-map path { vector-effect: non-scaling-stroke; }
+.map-zoom { position: absolute; right: 6px; top: 6px; display: flex; flex-direction: column; gap: 6px; z-index: 2; }
+.map-zoom .icon-btn { width: 34px; height: 34px; background: var(--bar-bg); border: 1px solid var(--glass-border); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.map-zoom [hidden] { display: none; }
 .ua-map path { stroke-linejoin: round; }
-.ua-map .l-base path { fill: rgba(255, 255, 255, 0.07); stroke: rgba(255, 255, 255, 0.16); stroke-width: 0.6; }
+.ua-map .l-base path { fill: rgba(255, 255, 255, 0.07); stroke: rgba(255, 255, 255, 0.16); stroke-width: 0.5; }
 .ua-map .l-obl path, .ua-map .l-raion path, .ua-map .l-hrom path { stroke: rgba(0, 0, 0, 0.25); stroke-width: 0.4; transition: fill .4s ease; }
 .ua-map .yellow { fill: rgba(255, 196, 0, 0.82); }
 .ua-map .red    { fill: rgba(235, 45, 60, 0.88); }
-.ua-map .l-border path { fill: none; stroke: rgba(255, 255, 255, 0.55); stroke-width: 1.3; pointer-events: none; }
+.ua-map .l-border path { fill: none; stroke: rgba(255, 255, 255, 0.55); stroke-width: 1; pointer-events: none; }
 @media (prefers-color-scheme: light) {
   .ua-map .l-base path { fill: rgba(255, 255, 255, 0.7); stroke: rgba(120, 20, 30, 0.18); }
   .ua-map .l-border path { stroke: rgba(90, 10, 20, 0.5); }
@@ -783,7 +789,11 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; gap:
 .ua-map .t.other { --c: #e0e0e0; }
 .ua-map .t.stale { opacity: .45; }
 .ua-map .t-unc { fill: var(--c); fill-opacity: .1; stroke: var(--c); stroke-opacity: .35; stroke-dasharray: 3 3; stroke-width: .8; pointer-events: none; }
-.ua-map .t-trail { fill: none; stroke: var(--c); stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.ua-map .t-trail { --c: #ff8a00; fill: none; stroke: var(--c); stroke-opacity: .8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.ua-map .t-trail.missile { --c: #ff2d55; } .ua-map .t-trail.kab { --c: #c86bff; }
+.ua-map .t-trail.sel { stroke-opacity: 1; }
+.ua-map .t.sel .t-dot { stroke: #fff; }
+.ua-map .t.sel .t-halo { fill: #fff; }
 .ua-map .t-dot { fill: var(--c); stroke: #fff; }
 .ua-map .t-arrow { fill: var(--c); stroke: #120608; stroke-linejoin: round; }
 .ua-map .t-halo { fill: #120608; pointer-events: none; }
@@ -792,7 +802,7 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; gap:
 .ua-map .t-hit { fill: transparent; }
 .ua-map .t-pulse { fill: var(--c); opacity: .5; transform-box: fill-box; transform-origin: center; animation: tpulse 1.8s ease-out infinite; pointer-events: none; }
 .ua-map .t.stale .t-pulse { display: none; }
-@keyframes tpulse { from { transform: scale(1); opacity: .55; } to { transform: scale(3); opacity: 0; } }
+@keyframes tpulse { from { transform: scale(1); opacity: .5; } to { transform: scale(2.2); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .ua-map .t-pulse { animation: none; display: none; } }
 .lg.tg { border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 1.5px #120608; }
 .lg.tg.drone { background: #ff8a00; } .lg.tg.missile { background: #ff2d55; } .lg.tg.kab { background: #c86bff; } .lg.tg.other { background: #e0e0e0; }
@@ -807,3 +817,16 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; gap:
 .t-txt { display: flex; flex-direction: column; min-width: 0; }
 .t-note { margin-top: 8px; }
 .ms-near { color: #ff9f1a; flex-basis: 100%; }
+.screen { display: contents; }
+.ms-obl { flex-basis: 100%; margin-top: 1px; }
+.ua-map .t-arrow { vector-effect: none; }
+/* Единый размер кнопок в рядах: кнопка и ссылка-кнопка одинаковой высоты, иконка по центру */
+button, .btn { line-height: 1.25; }
+.btn-row > button, .btn-row > .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; }
+.btn-row > button.sm, .btn-row > .btn.sm { min-height: 36px; }
+.btn-row > button.sm[data-act="del"], .btn-row > button.sm[data-del] { min-width: 44px; padding-left: 10px; padding-right: 10px; }
+.btn-row .i { margin: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .drop[draggable="true"] { cursor: grab; }
+  .drop[draggable="true"]:active { cursor: grabbing; }
+}

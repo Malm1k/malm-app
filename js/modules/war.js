@@ -82,6 +82,12 @@ export default {
             <span class="badge" id="upd">—</span>
           </span>
         </div>
+        <div class="map-wrap">
+        <div class="map-zoom">
+          <button class="icon-btn" data-z="in" aria-label="Приблизить">${icon('plus')}</button>
+          <button class="icon-btn" data-z="out" aria-label="Отдалить">${icon('minus')}</button>
+          <button class="icon-btn" data-z="reset" aria-label="Вся карта" hidden>${icon('undo')}</button>
+        </div>
         <svg class="ua-map" viewBox="${VIEWBOX}" role="img" aria-label="Карта тревог Украины">
           <g class="l-base">${RAIONS.map((r) => `<path data-k="${esc(r.k)}" d="${r.d}"/>`).join('')}</g>
           <g class="l-obl"></g>
@@ -90,6 +96,7 @@ export default {
           <g class="l-border">${OBLASTS.map((o) => `<path data-u="${o.uid}" d="${o.d}"/>`).join('')}</g>
           <g class="l-targets" ${ui.targets === false ? 'display="none"' : ''}></g>
         </svg>
+        </div>
         <div class="map-info small" id="map-info"><span class="muted">Нажми на район — покажу статус</span></div>
         <div class="legend">
           <span><i class="lg red"></i>Красная (ракеты, авиация)</span>
@@ -159,8 +166,9 @@ export default {
 
     // Нажатие на карту — что здесь сейчас
     svg.addEventListener('click', async (e) => {
-      const tg = e.target.closest('[data-t]');
-      if (tg) return showTarget(tg.dataset.t);
+      if (dragged) return;
+      const tg = e.target.closest('[data-c]');
+      if (tg) return clickGroup(groups[+tg.dataset.c]);
       const p = e.target.closest('path[data-k]');
       if (!p) return;
       const info = el.querySelector('#map-info');
@@ -185,13 +193,137 @@ export default {
         inside ? ` · тревога в ${inside} ${plural(inside, 'громаде', 'громадах', 'громадах')}` : ''}`;
     });
 
+    // ---------------- приближение карты ----------------
+    // Щипок двумя пальцами, перетаскивание, Ctrl/⌘ + колесо (или щипок на тачпаде), кнопки +/−.
+    const W0 = 1000, H0 = 667, MINW = W0 / 14;
+    const vb = { x: 0, y: 0, w: W0 };
+    const mapPx = () => vb.w / (svg.clientWidth || 600);
+    let raf = 0;
+    function applyVb() {
+      vb.w = Math.min(W0, Math.max(MINW, vb.w));
+      const h = (vb.w * H0) / W0;
+      vb.x = Math.min(W0 - vb.w, Math.max(0, vb.x));
+      vb.y = Math.min(H0 - h, Math.max(0, vb.y));
+      svg.setAttribute('viewBox', `${vb.x.toFixed(2)} ${vb.y.toFixed(2)} ${vb.w.toFixed(2)} ${h.toFixed(2)}`);
+      const zoomed = vb.w < W0 - 0.5;
+      svg.classList.toggle('zoomed', zoomed);
+      el.querySelector('[data-z="reset"]').hidden = !zoomed;
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(redrawTargets);
+    }
+    function zoomAt(ux, uy, factor) {
+      const nw = Math.min(W0, Math.max(MINW, vb.w / factor));
+      vb.x = ux - ((ux - vb.x) * nw) / vb.w;
+      vb.y = uy - ((uy - vb.y) * nw) / vb.w;
+      vb.w = nw;
+      applyVb();
+    }
+    const toUnits = (cx, cy) => {
+      const r = svg.getBoundingClientRect();
+      return [vb.x + ((cx - r.left) / r.width) * vb.w, vb.y + ((cy - r.top) / r.height) * ((vb.w * H0) / W0)];
+    };
+    el.querySelector('.map-zoom').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-z]');
+      if (!b) return;
+      const cx = vb.x + vb.w / 2, cy = vb.y + (vb.w * H0) / W0 / 2;
+      if (b.dataset.z === 'in') zoomAt(cx, cy, 2);
+      else if (b.dataset.z === 'out') zoomAt(cx, cy, 0.5);
+      else { vb.x = 0; vb.y = 0; vb.w = W0; applyVb(); }
+    });
+    svg.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;          // обычная прокрутка — листает страницу
+      e.preventDefault();
+      const [ux, uy] = toUnits(e.clientX, e.clientY);
+      zoomAt(ux, uy, Math.exp(-e.deltaY * 0.01));
+    }, { passive: false });
+    // Перетаскивание мышью (когда карта приближена)
+    let dragged = false, mdown = null;
+    svg.addEventListener('mousedown', (e) => { if (vb.w < W0) mdown = { x: e.clientX, y: e.clientY, vx: vb.x, vy: vb.y }; dragged = false; });
+    window.addEventListener('mousemove', (e) => {
+      if (!mdown || !alive()) return;
+      const dx = e.clientX - mdown.x, dy = e.clientY - mdown.y;
+      if (!dragged && Math.hypot(dx, dy) < 4) return;
+      dragged = true;
+      const k = vb.w / svg.getBoundingClientRect().width;
+      vb.x = mdown.vx - dx * k; vb.y = mdown.vy - dy * k;
+      applyVb();
+    });
+    window.addEventListener('mouseup', () => { mdown = null; setTimeout(() => { dragged = false; }, 0); });
+    // Пальцы: два — щипок, один — сдвиг (только если приближено, иначе листаем страницу)
+    let touch = null;
+    const tinfo = (ts) => {
+      const [a, b] = [ts[0], ts[1]];
+      return b ? { cx: (a.clientX + b.clientX) / 2, cy: (a.clientY + b.clientY) / 2, d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) }
+        : { cx: a.clientX, cy: a.clientY, d: 0 };
+    };
+    svg.addEventListener('touchstart', (e) => {
+      const i = tinfo(e.touches);
+      touch = { ...i, n: e.touches.length, vx: vb.x, vy: vb.y, vw: vb.w, moved: false };
+      if (e.touches.length === 2) e.preventDefault();
+    }, { passive: false });
+    svg.addEventListener('touchmove', (e) => {
+      if (!touch) return;
+      const i = tinfo(e.touches);
+      if (e.touches.length === 2 && touch.n === 2 && touch.d) {
+        e.preventDefault();
+        touch.moved = true;
+        const r = svg.getBoundingClientRect();
+        const nw = Math.min(W0, Math.max(MINW, (touch.vw * touch.d) / i.d));
+        // точка между пальцами остаётся под пальцами
+        const ux0 = touch.vx + ((touch.cx - r.left) / r.width) * touch.vw;
+        const uy0 = touch.vy + ((touch.cy - r.top) / r.width) * touch.vw;
+        vb.w = nw;
+        vb.x = ux0 - ((i.cx - r.left) / r.width) * nw;
+        vb.y = uy0 - ((i.cy - r.top) / r.width) * nw;
+        applyVb();
+      } else if (e.touches.length === 1 && touch.n === 1 && touch.vw < W0) {
+        e.preventDefault();
+        const dx = i.cx - touch.cx, dy = i.cy - touch.cy;
+        if (!touch.moved && Math.hypot(dx, dy) < 6) return;
+        touch.moved = true;
+        const k = vb.w / svg.getBoundingClientRect().width;
+        vb.x = touch.vx - dx * k; vb.y = touch.vy - dy * k;
+        applyVb();
+      }
+    }, { passive: false });
+    svg.addEventListener('touchend', (e) => {
+      if (touch?.moved) { dragged = true; setTimeout(() => { dragged = false; }, 350); }
+      if (!e.touches.length) touch = null;
+      else touch = { ...tinfo(e.touches), n: e.touches.length, vx: vb.x, vy: vb.y, vw: vb.w, moved: true };
+    });
+
     // ---------------- цели (NEPTUN) ----------------
     let targets = [];
     let targetsErr = null;
     const tLayer = svg.querySelector('.l-targets');
+    let groups = [];
+    let selId = null;
+    const redrawTargets = () => { groups = drawTargets(tLayer, ui.targets === false ? [] : targets, mapPx(), selId); };
+    function clickGroup(g) {
+      if (!g) return;
+      if (g.items.length === 1) return showTarget(g.items[0].id);
+      // Группа: приближаем, чтобы цели разошлись, и пишем, что в ней
+      selId = null;
+      const by = {};
+      for (const t of g.items) by[TYPE_RU[t.type] || 'цель'] = (by[TYPE_RU[t.type] || 'цель'] || 0) + (t.count > 1 ? t.count : 1);
+      el.querySelector('#map-info').innerHTML = `<b>Группа целей: ${g.n}</b> · <span class="muted">${esc(Object.entries(by).map(([k, n]) => `${n} ${k}`).join(', '))}</span>
+        <div class="muted small">${esc([...new Set(g.items.map(placeRu).filter(Boolean))].slice(0, 3).join('; '))}</div>`;
+      // Приближаем так, чтобы ближайшие цели группы разошлись (метки сливаются, если ближе 14 px)
+      const pts = g.items.filter((t) => t.lat).map((t) => project(t.lon, t.lat));
+      let minD = Infinity;
+      for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+        const d = Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]);
+        if (d > 0.01) minD = Math.min(minD, d);
+      }
+      const needW = minD === Infinity ? vb.w / 3 : (minD / 16) * (svg.clientWidth || 600);
+      const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length, cy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+      zoomAt(cx, cy, Math.max(2, vb.w / needW));
+    }
     function showTarget(id) {
       const t = targets.find((x) => x.id === id);
       if (!t) return;
+      selId = id;
+      redrawTargets();
       el.querySelector('#map-info').innerHTML = `<b>${esc(labelRu(t))}</b>${t.heading != null ? ` · ${dirRu(t.heading)}` : ''} · <span class="muted">${esc(placeRu(t))}</span>
         <div class="muted small">${esc(t.explanationShort || '')} · ${ago(t.updatedAt || t.confirmedAt)}${t.uncertaintyKm ? ` · точность ±${t.uncertaintyKm} км` : ''}</div>`;
     }
@@ -214,7 +346,12 @@ export default {
     el.querySelector('#targets-box').addEventListener('click', (e) => {
       if (e.target.closest('#t-more')) { ui.tAll = !ui.tAll; saveUi(); return drawTargetList(); }
       const row = e.target.closest('[data-tid]');
-      if (row) { showTarget(row.dataset.tid); el.querySelector('.map-card').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+      if (row) {
+        const t = targets.find((x) => x.id === row.dataset.tid);
+        showTarget(row.dataset.tid);
+        if (t && !t.areaOnly && t.lat) { const [x, y] = project(t.lon, t.lat); zoomAt(x, y, Math.max(1, vb.w / (W0 / 4))); }
+        el.querySelector('.map-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     });
     el.querySelector('#t-toggle').addEventListener('click', (e) => {
       ui.targets = ui.targets === false;
@@ -228,8 +365,8 @@ export default {
     async function loadTargets() {
       if (ui.targets === false) return;
       try { targets = await fetchTargets(); targetsErr = null; } catch (e) { targetsErr = e.message || String(e); }
-      const px = 1000 / (svg.clientWidth || 600);
-      drawTargets(tLayer, targets, px);
+      if (selId && !targets.some((t) => t.id === selId)) selId = null;
+      redrawTargets();
       drawTargetList();
       drawStatus();
     }
@@ -342,6 +479,7 @@ export default {
       box.innerHTML = act.length ? `<div class="card my-status ${act.some((x) => x.a.level === 'red') ? 'red' : 'yellow'}">
           ${act.map(({ l, a, near }) => `<div class="ms-row">
             <span class="ms-name">${dot(a.level)}<b>${esc(placeLabel(l))}</b>
+              ${oblOf(l) ? `<span class="muted small ms-obl">${esc(oblOf(l))}</span>` : ''}
               <span class="muted small">${a.level === 'red' ? 'красная' : 'жёлтая'} тревога с ${hhmm(a.since)}${a.threats.length ? ' · ' + a.threats.map((t) => THREAT_RU[t]).filter(Boolean).join(', ') : ''}</span>
               ${nearTxt(near)}</span>
             <span class="ms-dur">${dur(a.since)}</span></div>`).join('')}
@@ -358,6 +496,8 @@ export default {
       drawMine();
       drawStatus();
     }
+    // Область для района/громады (для самой области и Киева — пусто)
+    const oblOf = (l) => (l.parents?.length && !OBL_BY_UID[l.location_uid] ? oblName(l.parents[l.parents.length - 1]) : '');
     function placeLabel(l) {
       if (OBL_BY_UID[l.location_uid]) return oblName(l.location_uid);
       const r = RAION_BY_KEY[l.location_uid];
@@ -505,7 +645,7 @@ export default {
     const tpoll = setInterval(() => (alive() ? (!document.hidden && loadTargets()) : clearInterval(tpoll)), 10000);
     // Размер значков целей зависит от ширины карты на экране
     let rz;
-    window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => alive() && drawTargets(tLayer, targets, 1000 / (svg.clientWidth || 600)), 200); });
+    window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => alive() && redrawTargets(), 200); });
     const poll = setInterval(() => (alive() ? refresh() : clearInterval(poll)), 20000);
     const tick = setInterval(() => {
       if (!alive()) return clearInterval(tick);

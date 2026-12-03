@@ -48,9 +48,10 @@ async function ensureVapid(secrets: Record<string, string>) {
 // ---------------------------------------------------------------- отправка push
 type Payload = { title: string; body?: string; url?: string; tag?: string };
 
-// Без эмодзи: Siri в AirPods зачитывает их вслух («красный круг…»), а на часах они лишние
+// Эмодзи убираем, КРОМЕ цветных кругов уровня тревоги 🟢🟡🔴 (пользователь хочет их в начале заголовка)
 const clean = (t?: string) =>
-  t?.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{1F1E6}-\u{1F1FF}]/gu, '').replace(/\s{2,}/g, ' ').replace(/^[\s:·-]+/, '').trim();
+  t?.replace(/(?![\u{1F7E2}\u{1F7E1}\u{1F534}])[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{1F1E6}-\u{1F1FF}]/gu, '')
+    .replace(/\s{2,}/g, ' ').replace(/^[\s:·-]+/, '').trim();
 
 async function pushToUsers(userIds: string[], payload: Payload) {
   if (!userIds.length) return 0;
@@ -179,13 +180,16 @@ async function pollAlerts() {
   const byKeyBefore = new Map<string, Row>(); for (const r of before.values()) if (r.level) byKeyBefore.set(r.key, r);
   const eff = (m: Map<string, Row>, keys: string[]) => {
     let level: string | null = null; const threats = new Set<string>();
+    let since: string | null = null;
     for (const k of keys) {
       const r = m.get(k);
       if (!r?.level) continue;
       if (!level || RANK[r.level] > RANK[level]) level = r.level;
       r.threats.forEach((t) => threats.add(t));
+      const st = r.started_at || r.changed_at || null;
+      if (st && (!since || st < since)) since = st;
     }
-    return { level, threats };
+    return { level, threats, since };
   };
 
   const { data: subs } = await sb.from('alert_locations').select('*');
@@ -197,9 +201,9 @@ async function pollAlerts() {
     let msg: Payload | null = null;
     if (a.level !== b.level) {
       const lvl = b.level ?? a.level;
-      if (lvl === 'red' ? s.notify_red : s.notify_yellow) msg = alertText(s.title, a.level, b.level, [...b.threats]);
+      if (lvl === 'red' ? s.notify_red : s.notify_yellow) msg = alertText(s, a.level, b.level, [...b.threats], a.since);
     } else if (b.level && newDanger.length && s.notify_red) {
-      msg = dangerText(s.title, newDanger);
+      msg = dangerText(s, newDanger);
     }
     if (msg) pushed += await pushToUsers([s.user_id], msg);
   }
@@ -211,28 +215,48 @@ function threatLine(threats: string[]) {
   return t.length ? 'Угроза: ' + t.map((x) => THREAT_RU[x]).join(', ') + '.' : '';
 }
 
-function alertText(title: string, from: string | null, to: string | null, threats: string[]): Payload {
-  const place = ruPlace(title);
-  const tag = `alert-${title}`;
-  const url = './#/war';
-  const danger = threats.some((t) => DANGER.has(t));
-  const tl = threatLine(threats);
-  if (to === 'red') {
-    const head = danger ? 'ОСОБО ОПАСНО' : (from === 'yellow' ? 'Красная тревога, уровень повышен' : 'Красная тревога');
-    return { title: `${head}: ${place}`, body: `${tl || 'Красный уровень — ракетная или комбинированная угроза.'} Немедленно в укрытие!`.trim(), tag, url };
-  }
-  if (to === 'yellow') {
-    const head = from === 'red' ? 'Жёлтая тревога, уровень снижен' : 'Жёлтая тревога';
-    return { title: `${head}: ${place}`, body: tl || 'Жёлтый уровень — угроза ударных дронов.', tag, url };
-  }
-  return { title: `Отбой тревоги: ${place}`, body: 'Тревога закончилась.', tag, url };
+// Формат (по просьбе пользователя):
+//   🟡 Воздушная тревога. Бориспольский район  /  Киевская область · Обычный уровень угрозы
+//   🔴 Воздушная тревога. Киев                 /  Особо опасный уровень угрозы. Угроза: баллистика. В укрытие!
+//   🟢 Отбой тревоги. Киев                     /  Тревога длилась 1 ч 5 мин.
+type Sub = { title: string; location_uid: string; parents?: string[] | null };
+const UID_TITLE = Object.fromEntries(Object.entries(OBLASTS).map(([t, u]) => [u, t]));
+// Для района/громады — «Киевская область · », для области/города — пусто
+function oblLine(s: Sub) {
+  const uid = s.parents?.length ? s.parents[s.parents.length - 1] : null;
+  const t = uid && UID_TITLE[uid];
+  return t && t !== s.title ? `${ruPlace(t)} · ` : '';
+}
+function durText(fromIso: string | null) {
+  if (!fromIso) return '';
+  const m = Math.max(0, Math.round((Date.now() - new Date(fromIso).getTime()) / 60000));
+  const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
+  return [d && `${d} д`, h && `${h} ч`, (mm || !m) && `${mm} мин`].filter(Boolean).join(' ');
 }
 
-function dangerText(title: string, newDanger: string[]): Payload {
+function alertText(s: Sub, from: string | null, to: string | null, threats: string[], since: string | null): Payload {
+  const place = ruPlace(s.title);
+  const tag = `alert-${s.title}`;
+  const url = './#/war';
+  const tl = threatLine(threats);
+  const ob = oblLine(s);
+  if (to === 'red') {
+    return { title: `🔴 Воздушная тревога. ${place}`,
+      body: `${ob}${from === 'yellow' ? 'Уровень повышен: о' : 'О'}собо опасный уровень угрозы.${tl ? ' ' + tl : ''} Немедленно в укрытие!`, tag, url };
+  }
+  if (to === 'yellow') {
+    return { title: `🟡 Воздушная тревога. ${place}`,
+      body: `${ob}${from === 'red' ? 'Уровень снижен: о' : 'О'}бычный уровень угрозы.${tl ? ' ' + tl : ''}`, tag, url };
+  }
+  const d = durText(since);
+  return { title: `🟢 Отбой тревоги. ${place}`, body: `${ob}${d ? `Тревога длилась ${d}.` : 'Тревога закончилась.'}`, tag, url };
+}
+
+function dangerText(s: Sub, newDanger: string[]): Payload {
   return {
-    title: `ОСОБО ОПАСНО: ${ruPlace(title)}`,
-    body: `Добавилась угроза: ${newDanger.map((x) => THREAT_RU[x]).join(', ')}. Немедленно в укрытие!`,
-    tag: `alert-${title}`, url: './#/war',
+    title: `🔴 Воздушная тревога. ${ruPlace(s.title)}`,
+    body: `${oblLine(s)}Особо опасный уровень угрозы: ${newDanger.map((x) => THREAT_RU[x]).join(', ')}. Немедленно в укрытие!`,
+    tag: `alert-${s.title}`, url: './#/war',
   };
 }
 
