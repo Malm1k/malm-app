@@ -863,3 +863,27 @@ input[type="datetime-local"], input[type="date"], input[type="time"] {
 }
 input[type="datetime-local"]::-webkit-date-and-time-value, input[type="date"]::-webkit-date-and-time-value { text-align: left; }
 .stack > * { min-width: 0; }
+
+/* ---------- Повтор карты ---------- */
+#replay-btn { padding: 5px 10px; font-size: 13px; min-height: 0; display: inline-flex; align-items: center; gap: 4px; }
+#replay-btn .i { width: 14px; height: 14px; margin: 0; }
+.replay { margin-top: 10px; padding: 10px 12px; border-radius: 14px; background: var(--field-bg); border: 1px solid var(--glass-border); }
+.replay-row { display: flex; align-items: center; gap: 10px; }
+.replay-row input[type="range"] { flex: 1; padding: 0; border: 0; background: none; box-shadow: none; accent-color: var(--accent); height: 28px; }
+.replay-row .icon-btn { width: 36px; height: 36px; flex: none; }
+.replay-row .secondary.sm { flex: none; }
+.replay-info { margin-top: 6px; }
+
+/* ---------- История тревог ---------- */
+.hzone + .hzone { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--glass-border); }
+.hzone-head { margin-bottom: 2px; }
+.hday { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.hlabel { width: 74px; flex: none; font-size: 12px; color: var(--muted); }
+.hstrip { position: relative; flex: 1; height: 14px; border-radius: 5px; background: var(--field-bg); border: 1px solid var(--glass-border); overflow: hidden; }
+.hb { position: absolute; top: 0; bottom: 0; }
+.hb.yellow { background: #d9a300; } .hb.red { background: #d32a3b; }
+.hnow { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text); opacity: .7; }
+.haxis { display: flex; justify-content: space-between; margin: 3px 0 6px 84px; font-size: 10px; color: var(--muted); }
+.hlist { margin-top: 6px; }
+.hrow { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-top: 1px solid var(--glass-border); font-size: 13px; }
+.hrow > span:nth-child(2) { flex: 1; }

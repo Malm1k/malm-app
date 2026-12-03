@@ -170,6 +170,7 @@ async function pollAlerts() {
     if (!now.has(uid) && !before.has(uid)) upserts.push({ location_uid: uid, key: uid, title, location_type: 'oblast', oblast_uid: null, level: null, threats: [], changed_at: ts });
   }
   if (upserts.length) await sb.from('alert_state').upsert(upserts);
+  await recordHistory(now, ts).catch((e) => console.error('history', e));
   // Отметка «сервер проверил тревоги» — приложение показывает, насколько свежие данные
   await sb.from('app_config').upsert({ key: 'alerts_polled_at', value: ts });
   if (deletes.length) await sb.from('alert_state').delete().in('location_uid', deletes);
@@ -501,6 +502,73 @@ function ruPlace(title: string): string {
   return out;
 }
 
+// ---------------------------------------------------------------- журнал тревог
+// alert_history: отрезки «место — уровень — с/по». Новый отрезок при начале тревоги и при смене уровня.
+// Храним 4 дня (для повтора карты за сутки и истории моих зон за 3 дня).
+type Hist = { id: number; key: string; level: string; threats: string[] };
+async function recordHistory(now: Map<string, Row>, ts: string) {
+  const { data: open, error } = await sb.from('alert_history').select('id,key,level,threats').is('ended_at', null);
+  if (error) throw error;
+  const openByKey = new Map<string, Hist>((open ?? []).map((o) => [o.key, o as Hist]));
+  const inserts: Record<string, unknown>[] = [];
+  const close: number[] = [];
+  const seen = new Set<string>();
+  for (const r of now.values()) {
+    seen.add(r.key);
+    const o = openByKey.get(r.key);
+    const row = { key: r.key, location_uid: r.location_uid, title: r.title, location_type: r.location_type,
+      oblast_uid: r.oblast_uid, level: r.level, threats: r.threats };
+    if (!o) inserts.push({ ...row, started_at: r.started_at || ts });
+    else if (o.level !== r.level) { close.push(o.id); inserts.push({ ...row, started_at: ts }); }
+    else if (r.threats.some((t) => !o.threats.includes(t))) {
+      await sb.from('alert_history').update({ threats: [...new Set([...o.threats, ...r.threats])] }).eq('id', o.id);
+    }
+  }
+  for (const o of open ?? []) if (!seen.has(o.key)) close.push(o.id);
+  if (close.length) await sb.from('alert_history').update({ ended_at: ts }).in('id', close);
+  if (inserts.length) await sb.from('alert_history').upsert(inserts, { onConflict: 'key,started_at', ignoreDuplicates: true });
+}
+
+// Подгрузка прошлых дней из alerts.in.ua (история за месяц, лимит 2 запроса/мин):
+// по одной области раз в ~35 сек, пока не пройдём все. Берём завершённые тревоги за последние 4 дня.
+async function backfillHistory() {
+  const token = Deno.env.get('ALERTS_TOKEN');
+  if (!token) return 'нет токена';
+  const { data: cfg } = await sb.from('app_config').select('value').eq('key', 'history_backfill').maybeSingle();
+  const st: { done: string[]; last: number } = cfg?.value ? JSON.parse(cfg.value) : { done: [], last: 0 };
+  const uids = [...new Set(Object.values(OBLASTS))];
+  const next = uids.find((u) => !st.done.includes(u));
+  if (!next) return 'готово';
+  if (Date.now() - st.last < 35_000) return `ждём (${st.done.length}/${uids.length})`;
+  st.last = Date.now();
+  await sb.from('app_config').upsert({ key: 'history_backfill', value: JSON.stringify(st) });
+  const res = await fetch(`https://api.alerts.in.ua/v1/regions/${next}/alerts/month_ago.json`, { headers: { Authorization: `Bearer ${token}` } });
+  if (res.status === 429) return 'лимит, позже';
+  if (!res.ok) { st.done.push(next); await sb.from('app_config').upsert({ key: 'history_backfill', value: JSON.stringify(st) }); return `HTTP ${res.status} для ${next}`; }
+  const data = await res.json();
+  const since = Date.now() - 4 * 86400e3;
+  const rows = [];
+  for (const a of data.alerts ?? []) {
+    if (a.alert_type !== 'air_raid' || !a.finished_at || !a.started_at) continue;
+    if (new Date(a.finished_at).getTime() < since) continue;
+    const uid = String(a.location_uid);
+    const isOblast = a.location_type === 'oblast' || OBLASTS[a.location_title] === uid;
+    const oblastUid = isOblast ? null : (OBLASTS[a.location_oblast] ?? null);
+    const type = isOblast ? 'oblast' : a.location_type;
+    rows.push({ key: placeKey(a.location_title, type, oblastUid, uid), location_uid: uid, title: a.location_title,
+      location_type: type, oblast_uid: oblastUid, level: a.alert_level === 'yellow' ? 'yellow' : 'red',
+      threats: (a.threats ?? []).map((t: { threat_type: string }) => t.threat_type),
+      started_at: new Date(a.started_at).toISOString(), ended_at: new Date(a.finished_at).toISOString() });
+  }
+  if (rows.length) {
+    const { error } = await sb.from('alert_history').upsert(rows, { onConflict: 'key,started_at', ignoreDuplicates: true });
+    if (error) throw error;
+  }
+  st.done.push(next);
+  await sb.from('app_config').upsert({ key: 'history_backfill', value: JSON.stringify(st) });
+  return `${next}: +${rows.length}`;
+}
+
 // ---------------------------------------------------------------- корзина
 // Задачи и напоминания в корзине дольше 7 дней удаляются навсегда (раз в ~10 минут).
 let lastPurge = 0;
@@ -514,6 +582,8 @@ async function purgeTrash() {
     if (error) throw error;
     n += data?.length ?? 0;
   }
+  // журнал тревог: старше 4 дней
+  await sb.from('alert_history').delete().lt('ended_at', new Date(Date.now() - 4 * 86400e3).toISOString());
   return n;
 }
 
@@ -606,14 +676,15 @@ Deno.serve(async (req) => {
     }
 
     if (!cron || cron !== secrets.cron_secret) return json({ error: 'forbidden' }, 403);
-    const [alerts, reminders, digest, queued, trash] = await Promise.all([
+    const [alerts, reminders, digest, queued, trash, history] = await Promise.all([
       pollAlerts().catch((e) => `ошибка: ${e.message ?? e}`),
       tickReminders().catch((e) => `ошибка: ${e.message ?? e}`),
       cryptoDigest().catch((e) => `ошибка: ${e.message ?? e}`),
       pushQueue().catch((e) => `ошибка: ${e.message ?? e}`),
       purgeTrash().catch((e) => `ошибка: ${e.message ?? e}`),
+      backfillHistory().catch((e) => `ошибка: ${e.message ?? e}`),
     ]);
-    return json({ alerts, reminders, digest, queued, trash });
+    return json({ alerts, reminders, digest, queued, trash, history });
   } catch (e) {
     console.error(e);
     return json({ error: String((e as Error).message ?? e) }, 500);

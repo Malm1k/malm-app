@@ -18,6 +18,7 @@ import { VIEWBOX, OBLASTS, RAIONS } from '../data/ukraine-map.js';
 import { ruPlace, OBLAST_RU } from '../i18n-ua.js';
 import { renderPushCard } from '../push.js';
 import { renderSiriCard } from '../siri.js';
+import { local, fromLocal } from '../schedule.js';
 
 let channel = null;
 let hromadaData = null;   // ленивый слой громад (js/data/hromadas.json)
@@ -84,6 +85,7 @@ export default {
         <div class="map-head">
           <h2>Карта тревог</h2>
           <span class="map-tools">
+            <button class="chip" id="replay-btn" title="Повтор карты за последние 24 часа">${icon('repeat')} 24 ч</button>
             <button class="chip t-toggle ${ui.targets === false ? '' : 'on'}" id="t-toggle" title="Дроны, ракеты, КАБы на карте">Цели <b id="t-count"></b></button>
             <span class="badge" id="upd">—</span>
           </span>
@@ -103,6 +105,14 @@ export default {
           <g class="l-border">${OBLASTS.map((o) => `<path data-u="${o.uid}" d="${o.d}"/>`).join('')}</g>
           <g class="l-targets" ${ui.targets === false ? 'display="none"' : ''}></g>
         </svg>
+        </div>
+        <div class="replay" id="replay" hidden>
+          <div class="replay-row">
+            <button class="icon-btn" id="rp-play" aria-label="Воспроизвести">${icon('play')}</button>
+            <input type="range" id="rp-range" min="0" max="288" step="1" value="288" aria-label="Время">
+            <button class="secondary sm" id="rp-exit">Сейчас</button>
+          </div>
+          <div class="replay-info small"><b id="rp-time">—</b> <span class="muted" id="rp-sum"></span></div>
         </div>
         <div class="map-info small" id="map-info"><span class="muted">Нажми на район — покажу статус</span></div>
         <div class="legend">
@@ -134,6 +144,8 @@ export default {
         <div id="siri" class="siri-card"></div>
       </div>
 
+      <div class="card" id="hist-card"></div>
+
       <div class="card">
         <h2>Карты дронов и ракет</h2>
         <p>Приблизительное движение целей — внешние сервисы. Это не официальное оповещение: в укрытие — по сирене.</p>
@@ -150,8 +162,8 @@ export default {
     let byKey = {};          // key → строка
 
     // ---------------- карта ----------------
-    async function drawMap() {
-      const pick = (t) => state.filter((s) => s.location_type === t);
+    async function drawMap(src = state) {
+      const pick = (t) => src.filter((s) => s.location_type === t);
       svg.querySelector('.l-obl').innerHTML = pick('oblast').map((s) => {
         const o = OBL_BY_UID[s.location_uid];
         return o ? `<path class="${s.level}" data-k="${esc(s.key || s.location_uid)}" d="${o.d}"/>` : '';
@@ -501,9 +513,148 @@ export default {
       polledAt = cfg?.value || null;
       drawUpd();
       drawNow();
-      drawMap();
+      if (!replay) drawMap();
       drawStatus();
     }
+
+    // ---------------- повтор карты за сутки ----------------
+    // Из журнала alert_history: какие места были в тревоге в момент T (шаг 5 мин, 288 шагов = 24 ч).
+    let replay = null;
+    const STEP = 5 * 60e3, STEPS = 288;
+    const rpBox = el.querySelector('#replay');
+    async function startReplay() {
+      const now = Date.now();
+      const from = new Date(now - STEPS * STEP).toISOString();
+      el.querySelector('#replay-btn').classList.add('on');
+      rpBox.hidden = false;
+      el.querySelector('#rp-time').textContent = 'Загрузка…';
+      const { data, error } = await db.from('alert_history').select('key,location_uid,location_type,oblast_uid,level,started_at,ended_at')
+        .lt('started_at', new Date(now).toISOString()).or(`ended_at.is.null,ended_at.gt.${from}`).limit(10000);
+      if (error) { el.querySelector('#rp-time').textContent = 'Ошибка: ' + error.message; return; }
+      const rows = data.map((r) => ({ ...r, s: +new Date(r.started_at), e: r.ended_at ? +new Date(r.ended_at) : Infinity }));
+      const first = rows.reduce((m, r) => Math.min(m, r.s), Infinity);
+      replay = { rows, t0: now - STEPS * STEP, now, v: STEPS, timer: null, first };
+      tLayer.style.display = 'none';
+      replayFrame(STEPS);
+    }
+    function replayFrame(v) {
+      if (!replay) return;
+      replay.v = v;
+      el.querySelector('#rp-range').value = v;
+      const T = replay.t0 + v * STEP;
+      const at = new Map();
+      for (const r of replay.rows) {
+        if (r.s <= T && r.e > T) {
+          const o = at.get(r.key);
+          if (!o || RANK[r.level] > RANK[o.level]) at.set(r.key, r);
+        }
+      }
+      const list = [...at.values()];
+      drawMap(list);
+      const d = new Date(T);
+      const day = d.toDateString() === new Date().toDateString() ? 'сегодня' : 'вчера';
+      el.querySelector('#rp-time').textContent = v >= STEPS ? 'Сейчас' : `${day}, ${d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`;
+      const obl = new Set(list.map((r) => r.oblast_uid || r.location_uid)).size;
+      el.querySelector('#rp-sum').textContent = (list.length ? `· тревога в ${obl} ${plural(obl, 'области', 'областях', 'областях')}` : '· тревог нет')
+        + (replay.first > replay.t0 + 30 * 60e3 && T < replay.first ? ' · журнал ещё собирается — данных за это время пока нет' : '');
+    }
+    function stopPlay() {
+      if (replay?.timer) { clearInterval(replay.timer); replay.timer = null; }
+      el.querySelector('#rp-play').innerHTML = icon('play');
+    }
+    function exitReplay() {
+      stopPlay();
+      replay = null;
+      rpBox.hidden = true;
+      el.querySelector('#replay-btn').classList.remove('on');
+      tLayer.style.display = ui.targets === false ? 'none' : '';
+      drawMap();
+    }
+    el.querySelector('#replay-btn').addEventListener('click', () => (replay ? exitReplay() : startReplay()));
+    el.querySelector('#rp-exit').addEventListener('click', exitReplay);
+    el.querySelector('#rp-range').addEventListener('input', (e) => { stopPlay(); replayFrame(+e.target.value); });
+    el.querySelector('#rp-play').addEventListener('click', () => {
+      if (!replay) return;
+      if (replay.timer) return stopPlay();
+      if (replay.v >= STEPS) replayFrame(0);
+      el.querySelector('#rp-play').innerHTML = icon('pause');
+      replay.timer = setInterval(() => {
+        if (!replay || !alive()) return stopPlay();
+        if (replay.v >= STEPS) return stopPlay();
+        replayFrame(Math.min(STEPS, replay.v + 2));
+      }, 90);
+    });
+
+    // ---------------- история моих зон за 3 дня ----------------
+    const DAY = 86400e3;
+    const histCard = el.querySelector('#hist-card');
+    const kyivMidnight = (ts, shift = 0) => { const L = local(ts); return fromLocal(L.y, L.m, L.d + shift, 0, 0); };
+    const fmtDur = (ms) => {
+      const m = Math.round(ms / 60000), h = Math.floor(m / 60);
+      return h ? (m % 60 ? `${h} ч ${m % 60} мин` : `${h} ч`) : `${m} мин`;
+    };
+    const tm = (ts) => new Date(ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    const dayName = (ts) => new Date(ts).toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'short' });
+    async function drawHistory() {
+      if (!histCard) return;
+      if (!mine.length) { histCard.innerHTML = '<h2>История тревог · 3 дня</h2><p class="muted small">Добавь свои места в «Мои уведомления» — здесь будет их история.</p>'; return; }
+      const now = Date.now();
+      const start = kyivMidnight(now, -2);
+      const keys = [...new Set(mine.flatMap((l) => [l.location_uid, ...(l.parents || [])]))];
+      const { data, error } = await db.from('alert_history').select('key,level,started_at,ended_at')
+        .in('key', keys).lt('started_at', new Date(now).toISOString()).or(`ended_at.is.null,ended_at.gt.${new Date(start).toISOString()}`)
+        .order('started_at').limit(5000);
+      if (error) { histCard.innerHTML = `<h2>История тревог · 3 дня</h2><p class="small">${esc(error.message)}</p>`; return; }
+      const { data: anyRow } = await db.from('alert_history').select('started_at').order('started_at').limit(1);
+      const since = anyRow?.[0] ? +new Date(anyRow[0].started_at) : now;
+      const days = [kyivMidnight(now, -2), kyivMidnight(now, -1), kyivMidnight(now, 0)];
+      const zones = mine.map((l) => {
+        const ks = new Set([l.location_uid, ...(l.parents || [])]);
+        const segs = data.filter((r) => ks.has(r.key)).map((r) => ({ level: r.level, s: Math.max(start, +new Date(r.started_at)), e: Math.min(now, r.ended_at ? +new Date(r.ended_at) : now) }))
+          .filter((x) => x.e > x.s);
+        // Слитые тревоги (пересечения разных уровней/родителей — одна тревога)
+        const merged = [];
+        for (const x of [...segs].sort((a, b) => a.s - b.s)) {
+          const last = merged[merged.length - 1];
+          if (last && x.s <= last.e + 60e3) { last.e = Math.max(last.e, x.e); if (RANK[x.level] > RANK[last.level]) last.level = x.level; }
+          else merged.push({ ...x });
+        }
+        return { l, segs, merged };
+      });
+      const open = (ui.histOpen ||= {});
+      histCard.innerHTML = `<h2>История тревог · 3 дня</h2>
+        ${since > start + 3600e3 ? `<p class="small muted">Журнал собирается с ${dayName(since)}, ${tm(since)} — более ранних данных пока нет.</p>` : ''}
+        ${zones.map(({ l, segs, merged }) => {
+          const total = merged.reduce((s, x) => s + x.e - x.s, 0);
+          const longest = merged.reduce((m, x) => Math.max(m, x.e - x.s), 0);
+          const strips = days.map((d0, i) => {
+            const d1 = d0 + DAY;
+            const bars = segs.filter((x) => x.e > d0 && x.s < d1).sort((a, b) => RANK[a.level] - RANK[b.level]).map((x) => {
+              const a = Math.max(x.s, d0), b = Math.min(x.e, d1);
+              return `<i class="hb ${x.level}" style="left:${(((a - d0) / DAY) * 100).toFixed(2)}%;width:${Math.max(0.4, ((b - a) / DAY) * 100).toFixed(2)}%" title="${tm(a)}–${tm(b)}"></i>`;
+            }).join('');
+            const nowMark = i === 2 ? `<i class="hnow" style="left:${(((now - d0) / DAY) * 100).toFixed(2)}%"></i>` : '';
+            return `<div class="hday"><span class="hlabel">${i === 2 ? 'Сегодня' : i === 1 ? 'Вчера' : dayName(d0)}</span><div class="hstrip">${bars}${nowMark}</div></div>`;
+          }).join('');
+          const isOpen = open[l.id];
+          return `<div class="hzone">
+            <div class="hzone-head"><b>${esc(placeLabel(l))}</b>${oblOf(l) ? ` <span class="muted small">${esc(oblOf(l))}</span>` : ''}</div>
+            <div class="small muted">${merged.length ? `${merged.length} ${plural(merged.length, 'тревога', 'тревоги', 'тревог')} · всего ${fmtDur(total)} · самая долгая ${fmtDur(longest)}` : 'Тревог не было'}</div>
+            ${strips}
+            <div class="haxis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
+            ${merged.length ? `<button class="link-btn sm" data-hopen="${l.id}">${isOpen ? 'Скрыть список' : 'Показать список'}</button>
+              ${isOpen ? `<div class="hlist">${[...merged].reverse().map((x) => `<div class="hrow">${dot(x.level)}<span>${dayName(x.s)}, ${tm(x.s)}–${x.e >= now - 60e3 ? 'сейчас' : tm(x.e)}</span><span class="muted">${fmtDur(x.e - x.s)}</span></div>`).join('')}</div>` : ''}` : ''}
+          </div>`;
+        }).join('')}`;
+    }
+    histCard.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-hopen]');
+      if (!b) return;
+      ui.histOpen = ui.histOpen || {};
+      ui.histOpen[b.dataset.hopen] = !ui.histOpen[b.dataset.hopen];
+      saveUi();
+      drawHistory();
+    });
     let loadedAt = 0, polledAt = null;
     // Свежесть данных: когда сервер последний раз опрашивал alerts.in.ua (он делает это каждые ~20 сек)
     function drawUpd() {
@@ -547,6 +698,7 @@ export default {
       mine = data || [];
       drawMine();
       drawStatus();
+      drawHistory();
       if (el.querySelector('#targets-box')) drawTargetList();
     }
     // Область для района/громады (для самой области и Киева — пусто)
