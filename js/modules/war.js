@@ -5,7 +5,7 @@ import { icon, dot } from '../icons.js';
 import { getDb } from '../db.js';
 import { getUser, renderLogin } from '../auth.js';
 import { esc, toast } from '../ui.js';
-import { fetchTargets, drawTargets, project, TYPE_RU, dirRu, ago, placeRu, labelRu } from '../targets.js';
+import { fetchTargets, drawTargets, project, KM_PER_UNIT, TYPE_RU, dirRu, ago, placeRu, labelRu } from '../targets.js';
 
 const projectPt = (t) => project(t.lon, t.lat);
 // «3 БпЛА, 1 ракета»
@@ -93,6 +93,7 @@ export default {
           <g class="l-obl"></g>
           <g class="l-raion"></g>
           <g class="l-hrom"></g>
+          <g class="l-lines">${RAIONS.filter((r) => r.k.includes('|')).map((r) => `<path d="${r.d}"/>`).join('')}</g>
           <g class="l-border">${OBLASTS.map((o) => `<path data-u="${o.uid}" d="${o.d}"/>`).join('')}</g>
           <g class="l-targets" ${ui.targets === false ? 'display="none"' : ''}></g>
         </svg>
@@ -195,7 +196,7 @@ export default {
 
     // ---------------- приближение карты ----------------
     // Щипок двумя пальцами, перетаскивание, Ctrl/⌘ + колесо (или щипок на тачпаде), кнопки +/−.
-    const W0 = 1000, H0 = 667, MINW = W0 / 14;
+    const W0 = 1000, H0 = 667, MINW = W0 / 10;
     const vb = { x: 0, y: 0, w: W0 };
     const mapPx = () => vb.w / (svg.clientWidth || 600);
     let raf = 0;
@@ -327,24 +328,67 @@ export default {
       el.querySelector('#map-info').innerHTML = `<b>${esc(labelRu(t))}</b>${t.heading != null ? ` · ${dirRu(t.heading)}` : ''} · <span class="muted">${esc(placeRu(t))}</span>
         <div class="muted small">${esc(t.explanationShort || '')} · ${ago(t.updatedAt || t.confirmedAt)}${t.uncertaintyKm ? ` · точность ±${t.uncertaintyKm} км` : ''}</div>`;
     }
+    // Насколько цель близко к моим зонам: 0 — внутри зоны, иначе км до границы (по прямоугольнику контура).
+    // Цели без точки (известна только область) — 0, если это область моей зоны, иначе в конец списка.
+    function zoneShapes() {
+      return mine.map((l) => {
+        const path = svg.querySelector(`.l-border path[data-u="${CSS.escape(l.location_uid)}"]`)
+          || svg.querySelector(`.l-base path[data-k="${CSS.escape(l.location_uid)}"]`);
+        if (!path) return null;
+        const oblUid = OBL_BY_UID[l.location_uid] ? l.location_uid : l.parents?.[l.parents.length - 1];
+        return { l, path, box: path.getBBox(), oblTitle: OBL_BY_UID[oblUid]?.title };
+      }).filter(Boolean);
+    }
+    function nearOf(t, shapes) {
+      let best = { km: Infinity, l: null };
+      for (const z of shapes) {
+        let km;
+        if (t.areaOnly || !t.lat) km = t.region && t.region === z.oblTitle ? 0 : Infinity;
+        else {
+          const [x, y] = project(t.lon, t.lat);
+          let inside = false;
+          try { inside = z.path.isPointInFill(new DOMPoint(x, y)); } catch { /* старый браузер */ }
+          const b = z.box;
+          const dx = Math.max(b.x - x, 0, x - (b.x + b.width)), dy = Math.max(b.y - y, 0, y - (b.y + b.height));
+          km = inside ? 0 : Math.max(1, Math.round(Math.hypot(dx, dy) * KM_PER_UNIT));
+        }
+        if (km < best.km) best = { km, l: z.l };
+      }
+      return best;
+    }
+    const nearTxt = (n) => (!n.l || n.km === Infinity ? '' : n.km === 0 ? `в твоей зоне: ${placeLabel(n.l)}` : `≈${n.km} км от: ${placeLabel(n.l)}`);
+
     function drawTargetList() {
       const box = el.querySelector('#targets-box');
       el.querySelector('#t-count').textContent = targets.length ? targets.length : '';
       if (ui.targets === false) { box.innerHTML = ''; return; }
-      const head = `<div class="t-head small"><b>В воздухе</b><a href="https://neptun.in.ua/" target="_blank" rel="noopener" class="muted">Дані: Карта повітряних тривог — NEPTUN</a></div>`;
-      if (targetsErr && !targets.length) { box.innerHTML = `${head}<p class="small muted">Цели недоступны: ${esc(targetsErr)}</p>`; return; }
-      box.innerHTML = head + (targets.length ? `<div class="t-list">${targets.slice(0, ui.tAll ? 99 : 6).map((t) => `
+      const shapes = zoneShapes();
+      const rows = targets.map((t) => ({ t, n: nearOf(t, shapes) }));
+      // Сначала ближайшие к моим зонам, при равенстве — опаснее
+      if (shapes.length) rows.sort((a, b) => a.n.km - b.n.km);
+      const open = ui.tOpen === true;   // по умолчанию свёрнуто
+      const top = rows[0];
+      const summary = !targets.length ? 'не видно' : `${targets.length}${top && top.n.km !== Infinity && shapes.length ? ` · ближайшая ${top.n.km === 0 ? 'в твоей зоне' : `≈${top.n.km} км`}` : ''}`;
+      const head = `<button class="t-head-btn" id="t-open" aria-expanded="${open}">
+          <span><b>В воздухе</b> <span class="muted">· ${summary}</span></span>
+          <span class="chev ${open ? 'open' : ''}">${icon('chevron')}</span></button>`;
+      const credit = `<a class="t-credit muted" href="https://neptun.in.ua/" target="_blank" rel="noopener">Дані: Карта повітряних тривог — NEPTUN</a>`;
+      if (targetsErr && !targets.length) { box.innerHTML = `${head}${credit}<p class="small muted">Цели недоступны: ${esc(targetsErr)}</p>`; return; }
+      if (!open) { box.innerHTML = head + credit; return; }
+      box.innerHTML = head + credit + (rows.length ? `<div class="t-list">${rows.slice(0, ui.tAll ? 99 : 6).map(({ t, n }) => `
           <button class="t-row" data-tid="${esc(t.id)}">
             <i class="lg tg ${({ uav: 'drone', fpv: 'drone', recon: 'drone', kab: 'kab' })[t.type] || (/missile|ballistic|mig31k/.test(t.type) ? 'missile' : 'other')}"></i>
             <span class="t-txt"><span><b>${esc(labelRu(t))}</b>${t.heading != null ? ` <span class="muted">${dirRu(t.heading)}</span>` : ''}</span>
+              ${nearTxt(n) ? `<span class="small t-near ${n.km === 0 ? 'in' : ''}">${esc(nearTxt(n))}</span>` : ''}
               <span class="muted small">${esc(placeRu(t)) || '—'}${t.areaOnly ? ' (только область)' : ''} · ${ago(t.updatedAt || t.confirmedAt)}</span></span>
           </button>`).join('')}</div>
-          ${targets.length > 6 ? `<button class="link-btn sm" id="t-more">${ui.tAll ? 'Свернуть' : `Показать все (${targets.length})`}</button>` : ''}`
+          ${rows.length > 6 ? `<button class="link-btn sm" id="t-more">${ui.tAll ? 'Свернуть' : `Показать все (${rows.length})`}</button>` : ''}`
         : '<p class="small muted">Сейчас целей не видно.</p>')
         + '<p class="small muted t-note">Неофициальные данные мониторинговых каналов, возможна задержка и неточность. В укрытие — по сирене.</p>';
     }
     el.querySelector('#targets-box').addEventListener('click', (e) => {
       if (e.target.closest('#t-more')) { ui.tAll = !ui.tAll; saveUi(); return drawTargetList(); }
+      if (e.target.closest('#t-open')) { ui.tOpen = !(ui.tOpen === true); saveUi(); return drawTargetList(); }
       const row = e.target.closest('[data-tid]');
       if (row) {
         const t = targets.find((x) => x.id === row.dataset.tid);
@@ -495,6 +539,7 @@ export default {
       mine = data || [];
       drawMine();
       drawStatus();
+      if (el.querySelector('#targets-box')) drawTargetList();
     }
     // Область для района/громады (для самой области и Киева — пусто)
     const oblOf = (l) => (l.parents?.length && !OBL_BY_UID[l.location_uid] ? oblName(l.parents[l.parents.length - 1]) : '');

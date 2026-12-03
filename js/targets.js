@@ -12,6 +12,7 @@ const K = Math.cos((48.5 * Math.PI) / 180);
 const MINX = 22.137, MAXX = 40.228, MAXY = 52.379;
 const S = 1000 / ((MAXX - MINX) * K);
 export const project = (lon, lat) => [(lon - MINX) * K * S, (MAXY - lat) * S];
+export const KM_PER_UNIT = 111.2 / S;   // и по x, и по y (равнопромежуточная проекция с поправкой cos)
 const kmToUnits = (km) => (km / 111.2) * S;
 
 export const TYPE_RU = {
@@ -67,11 +68,22 @@ export function cluster(list, px) {
 export function drawTargets(g, list, px, sel = null) {
   const groups = cluster(list, px);
   const f = (v) => v.toFixed(2);
-  const trails = list.filter((t) => !t.areaOnly && (t.trail || []).length > 1).map((t) => {
-    const pts = t.trail.map((p) => project(p.lon, p.lat).map(f).join(',')).join(' ');
-    return `<polyline class="t-trail-bg" points="${pts}" style="stroke-width:${f(3 * px)}"/>
-      <polyline class="t-trail ${kindOf(t)} ${t.id === sel ? 'sel' : ''}" points="${pts}" style="stroke-width:${f((t.id === sel ? 2 : 1.3) * px)}"/>`;
-  }).join('');
+  // Путь — только у выбранной цели: тонкая пунктирная линия по известным точкам (старые бледнее)
+  // + маленькие точки, где цель отмечали. Последний участок ведёт прямо к значку.
+  const st = list.find((t) => t.id === sel && !t.areaOnly && (t.trail || []).length > 1);
+  let trails = '';
+  if (st) {
+    const recent = st.trail.filter((p) => !p.t || Date.now() - new Date(p.t) < 3 * 3600e3);
+    const pts = (recent.length > 1 ? recent : st.trail).map((p) => project(p.lon, p.lat));
+    const n = pts.length;
+    const segs = pts.slice(1).map((p, i) => {
+      const op = 0.35 + (0.65 * (i + 1)) / (n - 1);
+      return `<line class="t-trail ${kindOf(st)}" x1="${f(pts[i][0])}" y1="${f(pts[i][1])}" x2="${f(p[0])}" y2="${f(p[1])}"
+        style="stroke-width:${f(1.8 * px)};stroke-dasharray:${f(5 * px)} ${f(3.5 * px)};stroke-opacity:${op.toFixed(2)}"/>`;
+    }).join('');
+    const dots = pts.slice(0, -1).map((p) => `<circle class="t-trail-dot ${kindOf(st)}" cx="${f(p[0])}" cy="${f(p[1])}" r="${f(2.2 * px)}" style="stroke-width:${f(px)}"/>`).join('');
+    trails = segs + dots;
+  }
   const marks = groups.slice().reverse().map((c, i) => {
     const t = c.items[0];
     const single = c.items.length === 1;

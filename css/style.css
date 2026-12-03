@@ -355,12 +355,17 @@ textarea { resize: vertical; min-height: 84px; }
 .map-zoom [hidden] { display: none; }
 .ua-map path { stroke-linejoin: round; }
 .ua-map .l-base path { fill: rgba(255, 255, 255, 0.07); stroke: rgba(255, 255, 255, 0.16); stroke-width: 0.5; }
-.ua-map .l-obl path, .ua-map .l-raion path, .ua-map .l-hrom path { stroke: rgba(0, 0, 0, 0.25); stroke-width: 0.4; transition: fill .4s ease; }
-.ua-map .yellow { fill: rgba(255, 196, 0, 0.82); }
-.ua-map .red    { fill: rgba(235, 45, 60, 0.88); }
+/* Заливка тревог — плотная, с обводкой того же цвета в единицах карты (растёт при приближении):
+   так закрываются щели между упрощёнными контурами соседних районов. Тонкие границы — отдельным слоем сверху. */
+.ua-map .l-obl path, .ua-map .l-raion path, .ua-map .l-hrom path { vector-effect: none; stroke-width: 1.6; transition: fill .4s ease, stroke .4s ease; }
+.ua-map .yellow { fill: #d9a300; stroke: #d9a300; }
+.ua-map .red    { fill: #d32a3b; stroke: #d32a3b; }
+.ua-map .l-lines path { fill: none; stroke: rgba(0, 0, 0, 0.3); stroke-width: 0.6; pointer-events: none; }
+.ua-map .l-base path { fill: #271b1f; stroke: #271b1f; stroke-width: 1.6; vector-effect: none; }
 .ua-map .l-border path { fill: none; stroke: rgba(255, 255, 255, 0.55); stroke-width: 1; pointer-events: none; }
 @media (prefers-color-scheme: light) {
-  .ua-map .l-base path { fill: rgba(255, 255, 255, 0.7); stroke: rgba(120, 20, 30, 0.18); }
+  .ua-map .l-base path { fill: #f4e9eb; stroke: #f4e9eb; }
+  .ua-map .l-lines path { stroke: rgba(90, 10, 20, 0.22); }
   .ua-map .l-border path { stroke: rgba(90, 10, 20, 0.5); }
 }
 .map-info { margin-top: 10px; min-height: 20px; }
@@ -368,8 +373,8 @@ textarea { resize: vertical; min-height: 84px; }
 .lvl-yellow { color: #ffc400; }
 .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; font-size: 13px; color: var(--muted); }
 .legend .lg { display: inline-block; width: 12px; height: 12px; border-radius: 4px; margin-right: 6px; vertical-align: -1px; }
-.lg.red { background: rgb(255, 40, 60); }
-.lg.yellow { background: rgb(255, 196, 0); }
+.lg.red { background: #d32a3b; }
+.lg.yellow { background: #d9a300; }
 .lg.partial { background: rgba(255, 140, 60, 0.7); }
 .lg.none { background: rgba(255, 255, 255, 0.2); border: 1px solid var(--glass-border); }
 .badge.lvl-red { color: #ff5a6a; }
@@ -830,3 +835,15 @@ button, .btn { line-height: 1.25; }
   .drop[draggable="true"] { cursor: grab; }
   .drop[draggable="true"]:active { cursor: grabbing; }
 }
+
+.ua-map line.t-trail { --c: #ff8a00; stroke: var(--c); stroke-linecap: round; pointer-events: none; }
+.ua-map .t-trail-dot { --c: #ff8a00; fill: var(--c); stroke: #120608; pointer-events: none; }
+.ua-map .t-trail-dot.missile, .ua-map line.t-trail.missile { --c: #ff2d55; }
+.ua-map .t-trail-dot.kab, .ua-map line.t-trail.kab { --c: #c86bff; }
+.t-head-btn {
+  display: flex; align-items: center; justify-content: space-between; width: 100%; margin-top: 14px; padding: 10px 2px; min-height: 0;
+  background: none; border: 0; border-top: 1px solid var(--glass-border); box-shadow: none; border-radius: 0; color: var(--text); font-weight: 500; text-align: left;
+}
+.t-credit { display: block; font-size: 11px; margin: -2px 2px 6px; text-decoration: underline; text-underline-offset: 2px; }
+.t-near { color: #ffb14a; }
+.t-near.in { color: #ff6b7d; font-weight: 600; }
