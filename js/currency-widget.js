@@ -16,7 +16,15 @@ function tomorrowNote(by, next) {
     const arrow = b > a + 0.0049 ? '<span class="up">↑</span>' : b < a - 0.0049 ? '<span class="down">↓</span>' : '';
     return `${sign} ${fmtRate(b)}${arrow}`;
   };
-  return `<br>НБУ на завтра (${esc(next[0].date)}): ${[part('USD', '$'), part('EUR', '€')].filter(Boolean).join(' · ')}`;
+  // НБУ в пятницу публикует курс сразу на понедельник (на выходные действует пятничный),
+  // поэтому «на завтра» пишем только если следующий курс и правда на завтра.
+  const [dd, mm, yyyy] = next[0].date.split('.').map(Number);
+  const nextDay = Date.UTC(yyyy, mm - 1, dd);
+  const [ty, tm, td] = new Intl.DateTimeFormat('sv', { timeZone: 'Europe/Kyiv' }).format(new Date()).split('-').map(Number);
+  const days = Math.round((nextDay - Date.UTC(ty, tm - 1, td)) / 86400e3);
+  const wd = new Date(nextDay).toLocaleDateString('ru-RU', { weekday: 'long', timeZone: 'UTC' });
+  const when = days === 1 ? `на завтра, ${next[0].date.slice(0, 5)}` : `с ${wd === 'вторник' ? 'вторника' : wd.replace(/а$/, 'ы').replace(/ье$/, 'ья').replace(/к$/, 'ка').replace(/г$/, 'га')}, ${next[0].date.slice(0, 5)}`;
+  return `<br>НБУ ${when}: ${[part('USD', '$'), part('EUR', '€')].filter(Boolean).join(' · ')}`;
 }
 
 export async function renderCurrencyWidget(box) {
@@ -42,7 +50,7 @@ export async function renderCurrencyWidget(box) {
       ${cell('USD')}${cell('EUR')}
       <div class="fx-more">${icon('chevron')}</div>
     </button>
-    <div class="muted small fx-note">НБУ сегодня, ${esc(by.USD?.date || '')}${mono ? ' · покупка / продажа: Monobank' : ''}${tomorrowNote(by, next)}</div>`;
+    <div class="muted small fx-note">НБУ сегодня${[0, 6].includes(new Date().getDay()) ? ' (курс пятницы действует до понедельника)' : `, ${esc(by.USD?.date || '')}`}${mono ? ' · покупка / продажа: Monobank' : ''}${tomorrowNote(by, next)}</div>`;
   box.querySelector('.fx-widget').addEventListener('click', () => openSheet(nbu, mono));
 }
 
